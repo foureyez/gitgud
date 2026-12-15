@@ -1,0 +1,5 @@
+/build/
+/gitgud
+/gitgud.exe
+*.pdb
+*.dSYM/

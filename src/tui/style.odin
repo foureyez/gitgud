@@ -93,49 +93,20 @@ style_patch :: proc(base, patch: Style) -> Style {
 }
 
 // color_ansi_fg returns the ANSI SGR code for a foreground color.
+// Black…White map to 30–37, Bright_Black…Bright_White to 90–97.
 color_ansi_fg :: proc(c: Color) -> int {
 	switch c {
-	case .Default:        return 39
-	case .Black:          return 30
-	case .Red:            return 31
-	case .Green:          return 32
-	case .Yellow:         return 33
-	case .Blue:           return 34
-	case .Magenta:        return 35
-	case .Cyan:           return 36
-	case .White:          return 37
-	case .Bright_Black:   return 90
-	case .Bright_Red:     return 91
-	case .Bright_Green:   return 92
-	case .Bright_Yellow:  return 93
-	case .Bright_Blue:    return 94
-	case .Bright_Magenta: return 95
-	case .Bright_Cyan:    return 96
-	case .Bright_White:   return 97
+	case .Default:
+		return 39
+	case .Black ..= .White:
+		return 30 + int(c - .Black)
+	case .Bright_Black ..= .Bright_White:
+		return 90 + int(c - .Bright_Black)
 	}
 	return 39
 }
 
-// color_ansi_bg returns the ANSI SGR code for a background color.
+// color_ansi_bg returns the ANSI SGR code for a background color (fg + 10).
 color_ansi_bg :: proc(c: Color) -> int {
-	switch c {
-	case .Default:        return 49
-	case .Black:          return 40
-	case .Red:            return 41
-	case .Green:          return 42
-	case .Yellow:         return 43
-	case .Blue:           return 44
-	case .Magenta:        return 45
-	case .Cyan:           return 46
-	case .White:          return 47
-	case .Bright_Black:   return 100
-	case .Bright_Red:     return 101
-	case .Bright_Green:   return 102
-	case .Bright_Yellow:  return 103
-	case .Bright_Blue:    return 104
-	case .Bright_Magenta: return 105
-	case .Bright_Cyan:    return 106
-	case .Bright_White:   return 107
-	}
-	return 49
+	return color_ansi_fg(c) + 10
 }

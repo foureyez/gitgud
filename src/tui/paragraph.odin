@@ -35,85 +35,63 @@ paragraph_render :: proc(p: Paragraph, buf: ^Buffer, area: Rect) {
 	}
 	if rect_is_empty(para_area) { return }
 
-	// We iterate spans, splitting on '\n' to track logical rows.
-	// When a row falls within the scroll window, we emit it into the buffer.
-	logical_row := u16(0)
+	// Spans are split on '\n' into logical lines; each line is a list of
+	// styled segments. Only lines inside the scroll window are drawn.
+	emit :: proc(line: ^[dynamic]Span, row: ^int, p: Paragraph, buf: ^Buffer, para: Rect) {
+		defer { clear(line); row^ += 1 }
+		if row^ < int(p.scroll) { return }
 
-	// Accumulate runs for the current logical line before rendering.
-	// Fixed-size scratch; reallocated if more spans somehow exist.
-	Span_Run :: struct {
-		text:  string,
-		style: Style,
-	}
-	runs      := make([dynamic]Span_Run, context.temp_allocator)
+		line_w := 0
+		for s in line { line_w += string_width(s.text) }
+		slack := max(int(para.width) - line_w, 0)
 
-	flush_row :: proc(
-		runs:      []Span_Run,
-		buf:       ^Buffer,
-		para:      Rect,
-		log_row:   u16,
-		scroll:    u16,
-		alignment: Alignment,
-	) {
-		if log_row < scroll { return }
-		vis_row := log_row - scroll
-		if vis_row >= para.height { return }
-
-		y := para.y + vis_row
-
-		// Measure the total rune width of this line.
-		total_w := 0
-		for r in runs {
-			for _ in r.text { total_w += 1 }
-		}
-
-		avail := int(para.width)
-		start_x: u16
-		switch alignment {
+		x := para.x
+		switch p.alignment {
 		case .Left:
-			start_x = para.x
 		case .Right:
-			start_x = para.x + u16(max(avail - total_w, 0))
+			x += u16(slack)
 		case .Center:
-			start_x = para.x + u16(max(avail - total_w, 0) / 2)
+			x += u16(slack / 2)
 		}
 
-		cx := start_x
-		for r in runs {
-			for ch in r.text {
-				if cx >= para.x + para.width { break }
-				buffer_set(buf, cx, y, ch, r.style)
-				cx += 1
-			}
+		y := para.y + u16(row^ - int(p.scroll))
+		right := rect_right(para)
+		for s in line {
+			x = buffer_set_string(buf, x, y, s.text, s.style, right - x)
 		}
 	}
+
+	line := make([dynamic]Span, context.temp_allocator)
+	row := 0
+	last := int(p.scroll) + int(para_area.height) // first row past the viewport
 
 	for span in p.spans {
-		seg_start := 0
-		raw       := transmute([]byte)span.text
-		for bi := 0; bi <= len(raw); bi += 1 {
-			at_end    := bi == len(raw)
-			at_newline := !at_end && raw[bi] == '\n'
-
-			if at_newline || at_end {
-				seg := span.text[seg_start:bi]
-				if seg != "" {
-					append(&runs, Span_Run{text = seg, style = span.style})
-				}
-				if at_newline {
-					flush_row(runs[:], buf, para_area, logical_row, p.scroll, p.alignment)
-					clear(&runs)
-					logical_row += 1
-				}
-				seg_start = bi + 1
-			}
+		text := span.text
+		for row < last {
+			nl := strings.index_byte(text, '\n')
+			seg := text if nl < 0 else text[:nl]
+			if seg != "" { append(&line, Span{seg, span.style}) }
+			if nl < 0 { break }
+			emit(&line, &row, p, buf, para_area)
+			text = text[nl + 1:]
 		}
 	}
-
-	// Flush the last line (which may not end with '\n').
-	if len(runs) > 0 {
-		flush_row(runs[:], buf, para_area, logical_row, p.scroll, p.alignment)
+	// The last line may not end with '\n'.
+	if len(line) > 0 && row < last {
+		emit(&line, &row, p, buf, para_area)
 	}
+}
+
+// paragraph_line_count returns the number of rows the spans occupy, for
+// scroll limits and scrollbars.
+paragraph_line_count :: proc(spans: []Span) -> int {
+	lines, trailing := 0, false
+	for s in spans {
+		if s.text == "" { continue }
+		lines += strings.count(s.text, "\n")
+		trailing = s.text[len(s.text) - 1] != '\n'
+	}
+	return lines + int(trailing)
 }
 
 // paragraph_simple builds a Paragraph from plain string lines (no per-span styling).
@@ -123,7 +101,10 @@ paragraph_simple :: proc(lines: []string, style: Style = {}) -> Paragraph {
 		strings.write_string(&sb, line)
 		if i < len(lines) - 1 { strings.write_byte(&sb, '\n') }
 	}
-	spans    := make([]Span, 1, context.temp_allocator)
-	spans[0]  = Span{text = strings.to_string(sb), style = style}
+	spans := make([]Span, 1, context.temp_allocator)
+	spans[0] = Span {
+		text  = strings.to_string(sb),
+		style = style,
+	}
 	return Paragraph{spans = spans}
 }

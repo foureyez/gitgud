@@ -33,19 +33,14 @@ rect_inner :: proc(r: Rect, h, v: u16) -> Rect {
 	if r.width <= h * 2 || r.height <= v * 2 {
 		return RECT_ZERO
 	}
-	return Rect{
-		x      = r.x + h,
-		y      = r.y + v,
-		width  = r.width  - h * 2,
-		height = r.height - v * 2,
-	}
+	return Rect{x = r.x + h, y = r.y + v, width = r.width - h * 2, height = r.height - v * 2}
 }
 
 // rect_clamp keeps `r` fully inside `bounds`, adjusting position and clamping size.
 rect_clamp :: proc(r, bounds: Rect) -> Rect {
 	x := clamp(r.x, bounds.x, bounds.x + bounds.width)
 	y := clamp(r.y, bounds.y, bounds.y + bounds.height)
-	w := min(r.width,  bounds.width  - (x - bounds.x))
+	w := min(r.width, bounds.width - (x - bounds.x))
 	h := min(r.height, bounds.height - (y - bounds.y))
 	return Rect{x, y, w, h}
 }

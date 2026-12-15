@@ -9,8 +9,8 @@ Direction :: enum {
 // Constraint describes how much space one slot in a Layout should receive.
 //
 //   Length(n)     – exactly n columns/rows
-//   Min_Size(n)   – at least n (takes remaining after fixed/percentage slots)
-//   Max_Size(n)   – at most n
+//   Min_Size(n)   – at least n; grows into leftover space when there are no Fill slots
+//   Max_Size(n)   – up to n of the space left after Length/Percentage/Min_Size
 //   Percentage(p) – p percent of the available space (0-100)
 //   Fill(w)       – fill leftover space; w is the weight relative to other Fill slots
 //
@@ -22,11 +22,11 @@ Constraint :: union {
 	Fill,
 }
 
-Length     :: distinct u16
-Min_Size   :: distinct u16
-Max_Size   :: distinct u16
+Length :: distinct u16
+Min_Size :: distinct u16
+Max_Size :: distinct u16
 Percentage :: distinct u16
-Fill       :: distinct u16
+Fill :: distinct u16
 
 // Layout describes how to split a Rect into N child Rects.
 Layout :: struct {
@@ -38,6 +38,11 @@ Layout :: struct {
 
 // layout_split splits `area` according to `l` and returns one Rect per constraint.
 // The returned slice is allocated with the given allocator.
+//
+//   1. Length, Percentage and the minimum of each Min_Size are allocated.
+//   2. Max_Size slots take up to their limit from what is left.
+//   3. The leftover goes to Fill slots by weight; with no Fill slots it is
+//      shared equally by the Min_Size slots so they grow past their minimum.
 layout_split :: proc(l: Layout, area: Rect, allocator := context.allocator) -> []Rect {
 	n := len(l.constraints)
 	if n == 0 { return nil }
@@ -47,91 +52,68 @@ layout_split :: proc(l: Layout, area: Rect, allocator := context.allocator) -> [
 	inner := rect_inner(area, l.margin, l.margin)
 	if rect_is_empty(inner) { return rects }
 
-	total_space: u16 = inner.width if l.direction == .Horizontal else inner.height
-	total_spacing := l.spacing * u16(max(0, n - 1))
-	if total_spacing >= total_space { total_spacing = 0 }
-	available := int(total_space - total_spacing)
+	horizontal := l.direction == .Horizontal
+	total := int(inner.width if horizontal else inner.height)
+	spacing := int(l.spacing)
+	if spacing * (n - 1) >= total { spacing = 0 }
+	available := total - spacing * (n - 1)
+	remaining := available
 
 	sizes := make([]int, n, context.temp_allocator)
-	remaining          := available
-	total_fill_weight  := 0
+	weights := make([]int, n, context.temp_allocator)
+	total_weight := 0
 
-	// Pass 1 — fixed-size constraints (Length, Percentage).
+	take :: proc(remaining: ^int, want: int) -> int {
+		sz := clamp(want, 0, remaining^)
+		remaining^ -= sz
+		return sz
+	}
+
 	for c, i in l.constraints {
 		switch v in c {
 		case Length:
-			sz := min(int(v), remaining)
-			sizes[i]   = sz
-			remaining -= sz
+			sizes[i] = take(&remaining, int(v))
 		case Percentage:
-			sz := min(available * int(v) / 100, remaining)
-			sizes[i]   = sz
-			remaining -= sz
-		case Min_Size, Max_Size:
-			// handled next
-		case Fill:
-			total_fill_weight += int(v)
-		}
-	}
-
-	// Pass 2 — min/max constraints share what is left after fixed slots.
-	for c, i in l.constraints {
-		switch v in c {
+			sizes[i] = take(&remaining, available * int(v) / 100)
 		case Min_Size:
-			sz := min(max(int(v), 0), remaining)
-			sizes[i]   = sz
-			remaining -= sz
-		case Max_Size:
-			sz := min(int(v), remaining)
-			sizes[i]   = sz
-			remaining -= sz
-		case Length, Percentage, Fill:
-			// handled in pass 1 / pass 3
+			sizes[i] = take(&remaining, int(v))
+		case Max_Size: // pass 2
+		case Fill:
+			weights[i] = int(v)
+			total_weight += int(v)
 		}
 	}
 
-	// Pass 3 — distribute remaining space to Fill slots (proportional by weight).
-	if total_fill_weight > 0 && remaining > 0 {
-		distributed := 0
-		fills_left   := 0
-		for c in l.constraints {
-			if _, ok := c.(Fill); ok { fills_left += 1 }
-		}
+	for c, i in l.constraints {
+		if v, ok := c.(Max_Size); ok { sizes[i] = take(&remaining, int(v)) }
+	}
+
+	if total_weight == 0 {
 		for c, i in l.constraints {
-			v, ok := c.(Fill)
-			if !ok { continue }
-			fills_left -= 1
-			sz: int
-			if fills_left == 0 {
-				sz = remaining - distributed
-			} else {
-				sz = remaining * int(v) / total_fill_weight
+			if _, ok := c.(Min_Size); ok {
+				weights[i] = 1
+				total_weight += 1
 			}
-			sizes[i]      = sz
-			distributed  += sz
 		}
 	}
-
-	// Build output Rects.
-	pos := u16(0)
-	for i in 0..<n {
-		sz := u16(max(sizes[i], 0))
-		if l.direction == .Horizontal {
-			rects[i] = Rect{
-				x      = inner.x + pos,
-				y      = inner.y,
-				width  = sz,
-				height = inner.height,
-			}
-		} else {
-			rects[i] = Rect{
-				x      = inner.x,
-				y      = inner.y + pos,
-				width  = inner.width,
-				height = sz,
-			}
+	if total_weight > 0 {
+		leftover, last := remaining, 0
+		for w, i in weights {
+			if w == 0 { continue }
+			sizes[i] += take(&remaining, leftover * w / total_weight)
+			last = i
 		}
-		pos += sz + l.spacing
+		sizes[last] += remaining // rounding remainder
+	}
+
+	pos := 0
+	for sz, i in sizes {
+		if horizontal {
+			rects[i] = Rect{inner.x + u16(pos), inner.y, u16(sz), inner.height}
+		} else {
+			rects[i] = Rect{inner.x, inner.y + u16(pos), inner.width, u16(sz)}
+		}
+		pos += sz + spacing
 	}
 
 	return rects

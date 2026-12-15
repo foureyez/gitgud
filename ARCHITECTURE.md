@@ -24,7 +24,7 @@ Each layer only imports the layer(s) below it.
 ## Layer 1 — TUI Library (`src/tui/`, `package tui`)
 
 A self-contained terminal UI toolkit with no external dependencies beyond
-the Odin standard library.
+the Odin standard library. Runs on Linux, macOS/BSD and Windows 10 1809+.
 
 ### Data flow
 
@@ -32,8 +32,8 @@ the Odin standard library.
   Keyboard / resize
         │
         ▼
-  poll_event()          events.odin
-        │
+  poll_event(&term)     terminal.odin  → _read_input / _terminal_size (backend)
+        │               events.odin    → parse_event(bytes) -> (Event, consumed)
         ▼
   App state update      (caller)
         │
@@ -43,12 +43,27 @@ the Odin standard library.
         │
         ▼
   terminal_flush()      terminal.odin
-        │  buffer_diff → []Cell_Update
+        │  walk current vs previous, skip equal cells
         │  build strings.Builder (ANSI escape codes)
-        │  os.write (single syscall)
+        │  one write per frame
         ▼
     stdout (terminal)
 ```
+
+### Platform layer
+
+All OS-specific code is in two files selected by `#+build` tags. Each
+implements the same four private procedures; the rest of the package is shared.
+
+| Procedure | `terminal_posix.odin` (linux, darwin, *bsd) | `terminal_windows.odin` |
+|-----------|---------------------------------------------|-------------------------|
+| `_enable_raw_mode`  | termios raw mode, `VMIN=0 VTIME=1` | console modes with VT input/output, UTF-8 code pages |
+| `_disable_raw_mode` | restore saved termios | restore saved modes and code pages |
+| `_terminal_size`    | libc `ioctl(TIOCGWINSZ)`, per-OS constant | `GetConsoleScreenBufferInfo` |
+| `_read_input`       | `read()`, returns after ≤100 ms | `WaitForSingleObject(100)` + `ReadConsoleInputW` → UTF-8 |
+
+Because Windows is put in VT mode, output escape codes and input escape
+sequences are identical on every platform.
 
 ### Double buffering
 
@@ -59,28 +74,35 @@ the Odin standard library.
   │ previous │ ◄─ last frame    │ previous │ = last frame's current
   └──────────┘                  └──────────┘
        │
-       └─ buffer_diff() ──► only changed cells ──► ANSI output
+       └─ terminal_flush() ──► only changed cells ──► ANSI output
 ```
 
-After flush, `current` is copied into `previous` and then reset to spaces.
-This means widgets always paint the full frame into `current`; the diff
-engine handles minimising terminal writes.
+After every flush (even one with no changes) the two buffers are swapped and
+`current` is reset to spaces. Widgets therefore always paint the full frame
+into a blank `current`; the diff handles minimising terminal writes.
+
+Double-width runes occupy two cells: the rune itself and a
+`WIDE_CONTINUATION` cell, which the flush skips (the terminal advances the
+cursor by two).
 
 ### File map
 
 ```
 src/tui/
-├── style.odin      Color, Modifier, Style — ANSI SGR helpers
-├── rect.odin       Rect geometry primitive
-├── buffer.odin     Cell, Buffer, buffer_diff
-├── layout.odin     Constraint-based layout engine
-├── terminal.odin   Raw mode, alt-screen, batched ANSI flush
-├── events.odin     Keyboard polling + escape sequence parser
-├── block.odin      Block widget  (borders, titles)
-├── list.odin       List widget   (scrollable, selectable)
-├── paragraph.odin  Paragraph widget (multi-span, aligned)
-├── tabs.odin       Tabs widget   (horizontal tab bar)
-└── scrollbar.odin  Scrollbar widget (vertical / horizontal)
+├── style.odin             Color, Modifier, Style — ANSI SGR helpers
+├── rect.odin              Rect geometry primitive
+├── buffer.odin            Cell, Buffer, display-width aware writes
+├── layout.odin            Constraint-based layout engine
+├── terminal.odin          Init/restore, resize, batched ANSI flush, poll_event
+├── terminal_posix.odin    termios / ioctl backend   (#+build linux, darwin, *bsd)
+├── terminal_windows.odin  Console API backend       (#+build windows)
+├── events.odin            Key types + escape sequence parser
+├── block.odin             Block widget  (borders, titles)
+├── list.odin              List widget   (scrollable, selectable)
+├── paragraph.odin         Paragraph widget (multi-span, aligned)
+├── tabs.odin              Tabs widget   (horizontal tab bar)
+├── scrollbar.odin         Scrollbar widget (vertical / horizontal)
+└── tui_test.odin          Unit tests (odin test src/tui)
 ```
 
 ### Key design decisions
@@ -90,15 +112,30 @@ src/tui/
 widget optionally wraps it in a border without an extra indirection layer.
 
 **Render procs are pure.** They write into a `^Buffer` and read widget
-state; they never call OS APIs. Only `terminal_flush` touches stdout.
+state; they never call OS APIs. Only `terminal.odin` and the backends touch
+the terminal.
 
 **Layout is functional.** `layout_split(layout, area) -> []Rect` takes a
 `Layout` value and a `Rect` and returns a fresh slice of child rects.
 No mutation, no stored state.
 
-**Escape sequence parser is stateless.** `parse_event([]byte) -> Event`
-consumes a raw byte slice from one `os.read` call and returns a typed event.
-There is no persistent parser state between reads.
+**Escape sequence parser is pure.** `parse_event([]byte) -> (Event, int)`
+decodes the first event and reports how many bytes it used. `poll_event`
+keeps the remaining bytes in `Terminal.input` and parses them on the next
+call before reading again, so no keystrokes are lost when several arrive
+in one read.
+
+**Resize by polling.** `poll_event` compares the window size with the buffer
+size on every call. This replaces a SIGWINCH handler, has no async-signal
+concerns, and works identically on Windows.
+
+**Terminal is always restored.** `terminal_destroy` (normal exit) and
+`assertion_failure_proc` (panic / failed assert) both call the idempotent
+`terminal_restore`.
+
+**Per-frame scratch memory.** Widgets allocate scratch from
+`context.temp_allocator`; the app calls `free_all(context.temp_allocator)`
+once per frame.
 
 ---
 
@@ -143,7 +180,8 @@ src/app/
 loop:
   render(state, &term.current)   // pure: state → buffer
   terminal_flush(&term)          // effectful: buffer → stdout
-  ev := poll_event()             // effectful: stdin → event
+  free_all(context.temp_allocator)
+  ev := poll_event(&term)        // effectful: stdin / window size → event
   if ev != nil:
     handle_event(&state, ev)     // pure: (state, event) → state'
     if state.git_dirty:
@@ -152,7 +190,7 @@ loop:
 ```
 
 The loop never blocks in `render` or `handle_event`; only `poll_event`
-introduces latency (bounded by `VTIME = 1` = 100 ms).
+introduces latency (at most 100 ms on every platform).
 
 ---
 
@@ -160,11 +198,11 @@ introduces latency (bounded by `VTIME = 1` = 100 ms).
 
 | Problem | Strategy |
 |---------|----------|
-| Redundant git re-queries | `inotify` watch on `.git/` — only refresh when files change |
+| Redundant git re-queries | Per-OS watcher on the worktree and `.git/` (`inotify` / `kqueue` / `ReadDirectoryChangesW`) — only refresh when files change |
 | Blocking git ops (fetch, push) | Spawn a thread; communicate via a lock-free channel; show spinner in UI |
 | Large diffs (10k+ lines) | Virtual scrolling: `Paragraph` renders only the visible window of spans |
 | Per-frame allocations | `mem.Arena` reset each frame — bulk-free in O(1), zero fragmentation |
-| Terminal write volume | Already minimised by `buffer_diff`; future: RLE encoding of repeated cells |
+| Terminal write volume | Already minimised by the cell diff in `terminal_flush`; future: RLE encoding of repeated cells |
 
 ---
 
@@ -179,12 +217,11 @@ app/
     └── git  (Phase 2)
 
 git/
-    └── libgit2 (C FFI)
+    └── libgit2 (C FFI: system:git2 / git2.lib)
 
 tui/
-    ├── core:os
-    ├── core:sys/posix
-    ├── core:sys/linux
-    ├── core:strings
-    └── core:unicode/utf8
+    ├── base:runtime, core:os, core:strings
+    ├── core:unicode, core:unicode/utf8
+    ├── core:sys/posix + libc ioctl   (posix backend only)
+    └── core:sys/windows, core:unicode/utf16   (windows backend only)
 ```

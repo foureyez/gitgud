@@ -1,164 +1,171 @@
 package tui
 
-import "core:fmt"
+import "base:runtime"
 import "core:os"
 import "core:strings"
-import "core:sys/linux"
-import "core:sys/posix"
 
-// Winsize is the kernel struct returned by TIOCGWINSZ ioctl.
-Winsize :: struct {
-	rows, cols:     u16,
-	xpixel, ypixel: u16,
-}
-
-TIOCGWINSZ :: u32(0x5413)
+// Platform backends (terminal_posix.odin / terminal_windows.odin) provide:
+//   _enable_raw_mode()   – save the current mode, switch to raw input + VT output
+//   _disable_raw_mode()  – restore the saved mode
+//   _terminal_size()     – window size in cells (0, 0 if unknown)
+//   _read_input(buf)     – read pending input bytes, waiting at most ~100 ms
 
 Terminal :: struct {
-	current:    Buffer,
-	previous:   Buffer,
-	output:     strings.Builder, // reused render scratch buffer
-	raw_saved:  posix.termios,
-	raw_mode:   bool,
-	alt_screen: bool,
+	current:   Buffer,
+	previous:  Buffer,
+	output:    strings.Builder, // reused render scratch buffer
+	input:     [64]byte,        // unparsed input bytes carried between polls
+	input_len: int,
 }
 
-// terminal_new creates a Terminal sized to the current terminal dimensions.
-terminal_new :: proc(allocator := context.allocator) -> Terminal {
+@(private)
+raw_enabled: bool
+
+// terminal_init switches to raw mode and the alternate screen, and allocates
+// buffers sized to the window. Pair with terminal_destroy.
+terminal_init :: proc(allocator := context.allocator) -> Terminal {
+	_enable_raw_mode()
+	raw_enabled = true
+	os.write_string(os.stdout, "\x1b[?1049h\x1b[?25l\x1b[2J")
+
 	w, h := terminal_size()
 	area := Rect{0, 0, w, h}
-	t := Terminal{
-		current  = buffer_new(area, allocator),
+	return Terminal {
+		current = buffer_new(area, allocator),
 		previous = buffer_new(area, allocator),
-		output   = strings.builder_make(allocator),
+		output = strings.builder_make(allocator),
 	}
-	return t
 }
 
-// terminal_free releases all buffers.
-terminal_free :: proc(t: ^Terminal, allocator := context.allocator) {
-	buffer_free(&t.current,  allocator)
+// terminal_destroy restores the terminal and releases all buffers.
+terminal_destroy :: proc(t: ^Terminal, allocator := context.allocator) {
+	terminal_restore()
+	buffer_free(&t.current, allocator)
 	buffer_free(&t.previous, allocator)
 	strings.builder_destroy(&t.output)
 }
 
-// terminal_size queries the kernel for the current terminal dimensions.
+// terminal_restore leaves the alternate screen, shows the cursor and restores
+// the original terminal mode. Safe to call more than once.
+terminal_restore :: proc() {
+	if !raw_enabled { return }
+	os.write_string(os.stdout, "\x1b[0m\x1b[?25h\x1b[?1049l")
+	_disable_raw_mode()
+	raw_enabled = false
+}
+
+// assertion_failure_proc restores the terminal before reporting a panic or
+// failed assertion. Install with:
+//   context.assertion_failure_proc = tui.assertion_failure_proc
+assertion_failure_proc :: proc(prefix, message: string, loc: runtime.Source_Code_Location) -> ! {
+	terminal_restore()
+	runtime.default_assertion_failure_proc(prefix, message, loc)
+}
+
+// terminal_size returns the window size in cells, falling back to 80x24.
 terminal_size :: proc() -> (width, height: u16) {
-	ws: Winsize
-	linux.ioctl(linux.Fd(1), TIOCGWINSZ, uintptr(&ws))
-	if ws.cols == 0 { ws.cols = 80 }
-	if ws.rows == 0 { ws.rows = 24 }
-	return ws.cols, ws.rows
+	width, height = _terminal_size()
+	if width == 0 { width = 80 }
+	if height == 0 { height = 24 }
+	return
 }
 
-// terminal_enter_raw_mode switches stdin to raw (non-canonical, no-echo) mode.
-terminal_enter_raw_mode :: proc(t: ^Terminal) {
-	posix.tcgetattr(posix.STDIN_FILENO, &t.raw_saved)
-	raw := t.raw_saved
-
-	// Local flags: disable echo, canonical mode, signal generation, extensions.
-	raw.c_lflag -= {.ECHO, .ICANON, .ISIG, .IEXTEN}
-	// Input flags: disable XON/XOFF, CR→NL translation, break signal, parity, strip.
-	raw.c_iflag -= {.IXON, .ICRNL, .BRKINT, .INPCK, .ISTRIP}
-	// Output flags: disable post-processing.
-	raw.c_oflag -= {.OPOST}
-	// Control flags: 8-bit characters (CS8 = CS6 | CS7 bits).
-	raw.c_cflag -= {.CS6, .CS7}
-	raw.c_cflag += {.CS6, .CS7}
-	// Non-blocking read with 100 ms timeout.
-	raw.c_cc[.VMIN]  = 0
-	raw.c_cc[.VTIME] = 1
-
-	posix.tcsetattr(posix.STDIN_FILENO, .TCSANOW, &raw)
-	t.raw_mode = true
-}
-
-// terminal_exit_raw_mode restores the saved terminal settings.
-terminal_exit_raw_mode :: proc(t: ^Terminal) {
-	if !t.raw_mode { return }
-	posix.tcsetattr(posix.STDIN_FILENO, .TCSANOW, &t.raw_saved)
-	t.raw_mode = false
-}
-
-// terminal_enter_alt_screen switches to the alternate screen buffer and hides the cursor.
-terminal_enter_alt_screen :: proc(t: ^Terminal) {
-	os.write_string(os.stdout, "\x1b[?1049h\x1b[?25l")
-	t.alt_screen = true
-}
-
-// terminal_exit_alt_screen restores the primary screen buffer and shows the cursor.
-terminal_exit_alt_screen :: proc(t: ^Terminal) {
-	if !t.alt_screen { return }
-	os.write_string(os.stdout, "\x1b[?1049l\x1b[?25h")
-	t.alt_screen = false
-}
-
-// terminal_resize updates both buffers to the current terminal dimensions,
-// forcing a full redraw on the next flush.
-terminal_resize :: proc(t: ^Terminal, allocator := context.allocator) {
+// terminal_resize resizes both buffers if the window size changed and clears
+// the screen so the next flush redraws everything. Returns true on change.
+terminal_resize :: proc(t: ^Terminal, allocator := context.allocator) -> bool {
 	w, h := terminal_size()
-	buffer_resize(&t.current,  Rect{0, 0, w, h}, allocator)
+	if w == t.current.area.width && h == t.current.area.height { return false }
+	buffer_resize(&t.current, Rect{0, 0, w, h}, allocator)
 	buffer_resize(&t.previous, Rect{0, 0, w, h}, allocator)
+	os.write_string(os.stdout, "\x1b[0m\x1b[2J")
+	return true
 }
 
-// terminal_flush diffs current vs previous buffer and writes only the changed
-// cells to stdout as a batched ANSI escape sequence, then swaps the buffers.
+@(private, rodata)
+MODIFIER_SGR := [Modifier]int {
+	.Bold      = 1,
+	.Dim       = 2,
+	.Italic    = 3,
+	.Underline = 4,
+	.Blink     = 5,
+	.Reverse   = 7,
+	.Hidden    = 8,
+}
+
+// terminal_flush writes the cells that differ between `current` and `previous`
+// to stdout in one batched write, then swaps the buffers and clears `current`
+// for the next frame.
 terminal_flush :: proc(t: ^Terminal) {
-	updates := buffer_diff(&t.previous, &t.current, context.temp_allocator)
-	defer delete(updates, context.temp_allocator)
+	if frame := render_frame(t); len(frame) > 0 {
+		os.write_string(os.stdout, frame)
+	}
+}
 
-	if len(updates) == 0 { return }
-
-	strings.builder_reset(&t.output)
+// render_frame builds the ANSI output for the changed cells into t.output,
+// swaps the buffers and clears `current`. Returns "" when nothing changed.
+@(private)
+render_frame :: proc(t: ^Terminal) -> string {
 	sb := &t.output
+	strings.builder_reset(sb)
 
-	last_x    : i32 = -2
-	last_y    : i32 = -1
-	last_style: Style = {}
+	width := int(t.current.area.width)
+	next_x, next_y := -1, -1 // where the terminal cursor sits after the last write
+	last_style: Style
 	style_set := false
 
-	for u in updates {
-		x, y, cell := u.x, u.y, u.cell
+	for cell, i in t.current.content {
+		if cell == t.previous.content[i] || cell.char == WIDE_CONTINUATION { continue }
+		x, y := i % width, i / width
 
-		// Only emit cursor-move if not continuing on the same row.
-		if i32(y) != last_y || i32(x) != last_x + 1 {
-			fmt.sbprintf(sb, "\x1b[%d;%dH", y + 1, x + 1)
+		if x != next_x || y != next_y {
+			strings.write_string(sb, "\x1b[")
+			strings.write_int(sb, y + 1)
+			strings.write_byte(sb, ';')
+			strings.write_int(sb, x + 1)
+			strings.write_byte(sb, 'H')
 		}
 
-		// Emit SGR only when the style actually changes.
 		if !style_set || cell.style != last_style {
-			strings.write_string(sb, "\x1b[0m") // reset all
-
-			s := cell.style
-			if .Bold      in s.mods { strings.write_string(sb, "\x1b[1m") }
-			if .Dim       in s.mods { strings.write_string(sb, "\x1b[2m") }
-			if .Italic    in s.mods { strings.write_string(sb, "\x1b[3m") }
-			if .Underline in s.mods { strings.write_string(sb, "\x1b[4m") }
-			if .Blink     in s.mods { strings.write_string(sb, "\x1b[5m") }
-			if .Reverse   in s.mods { strings.write_string(sb, "\x1b[7m") }
-			if .Hidden    in s.mods { strings.write_string(sb, "\x1b[8m") }
-
-			fg := color_ansi_fg(s.fg)
-			bg := color_ansi_bg(s.bg)
-			fmt.sbprintf(sb, "\x1b[%d;%dm", fg, bg)
-
-			last_style = s
-			style_set  = true
+			strings.write_string(sb, "\x1b[0")
+			for m in cell.style.mods {
+				strings.write_byte(sb, ';')
+				strings.write_int(sb, MODIFIER_SGR[m])
+			}
+			strings.write_byte(sb, ';')
+			strings.write_int(sb, color_ansi_fg(cell.style.fg))
+			strings.write_byte(sb, ';')
+			strings.write_int(sb, color_ansi_bg(cell.style.bg))
+			strings.write_byte(sb, 'm')
+			last_style, style_set = cell.style, true
 		}
 
 		strings.write_rune(sb, cell.char)
-
-		last_x = i32(x)
-		last_y = i32(y)
+		next_x, next_y = x + int(rune_width(cell.char)), y
 	}
 
-	// Park the cursor out of the way and reset SGR.
-	strings.write_string(sb, "\x1b[0m")
+	if strings.builder_len(sb^) > 0 {
+		strings.write_string(sb, "\x1b[0m")
+	}
 
-	os.write(os.stdout, transmute([]byte)strings.to_string(t.output))
-
-	// Swap: copy current → previous, then clear current for the next frame.
-	copy(t.previous.content, t.current.content)
-	t.previous.area = t.current.area
+	t.current, t.previous = t.previous, t.current
 	buffer_reset(&t.current)
+	return strings.to_string(sb^)
+}
+
+// poll_event returns the next input event, waiting up to ~100 ms for input.
+// A window size change resizes the terminal and is reported as Resize_Event.
+// Returns nil when nothing happened.
+poll_event :: proc(t: ^Terminal) -> Event {
+	if terminal_resize(t) {
+		return Resize_Event{t.current.area.width, t.current.area.height}
+	}
+	if t.input_len == 0 {
+		t.input_len = max(_read_input(t.input[:]), 0)
+		if t.input_len == 0 { return nil }
+	}
+	ev, n := parse_event(t.input[:t.input_len])
+	n = clamp(n, 1, t.input_len)
+	copy(t.input[:], t.input[n:t.input_len])
+	t.input_len -= n
+	return ev
 }

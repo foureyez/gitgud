@@ -14,8 +14,14 @@ for the system design.
 ## Build
 
 ```bash
-bash build.sh
-./gitgud
+bash build.sh            # Linux / macOS, debug build
+bash build.sh release    # optimised build (-o:speed)
+./build/gitgud
+
+build.bat [release]      # Windows (Windows 10 1809+ / Windows Terminal)
+build\gitgud.exe
+
+odin test src/tui    # unit tests
 ```
 
 Requires [Odin](https://odin-lang.org/) in `$PATH` (or point to it via `ODIN=/path/to/odin bash build.sh`).
@@ -28,7 +34,7 @@ Requires [Odin](https://odin-lang.org/) in `$PATH` (or point to it via `ODIN=/pa
 | `Tab`       | Toggle focus (Files ↔ Diff) |
 | `j` / `↓`  | Move down / scroll diff     |
 | `k` / `↑`  | Move up / scroll diff       |
-| `q`         | Quit                        |
+| `q` / `Ctrl+C` | Quit                     |
 
 ## Project Structure
 
@@ -36,16 +42,19 @@ Requires [Odin](https://odin-lang.org/) in `$PATH` (or point to it via `ODIN=/pa
 gitgud/
 ├── PLAN.md            # Full implementation roadmap (Phases 1 – 3)
 ├── ARCHITECTURE.md    # System design, data-flow, dependency graph
-├── build.sh           # One-command build
+├── build.sh / build.bat  # One-command build (Unix / Windows)
 └── src/
     ├── main.odin      # Demo app — exercises all Phase 1 widgets
     └── tui/           # Self-contained TUI library  (package tui)
         ├── style.odin     Color + Style types, ANSI SGR helpers
         ├── rect.odin      Rect geometry primitive
-        ├── buffer.odin    Offscreen cell grid, double-buffer diff
+        ├── buffer.odin    Offscreen cell grid, display-width aware writes
         ├── layout.odin    Constraint-based layout engine
-        ├── terminal.odin  Raw mode, alt-screen, batched ANSI renderer
-        ├── events.odin    Keyboard polling + escape sequence parser
+        ├── terminal.odin  Init/restore, resize, batched ANSI renderer
+        ├── terminal_posix.odin    Linux / macOS / BSD backend (termios)
+        ├── terminal_windows.odin  Windows backend (console API + VT mode)
+        ├── events.odin    Key types + escape sequence parser
+        ├── tui_test.odin  Unit tests
         ├── block.odin     Block widget  (borders, titles)
         ├── list.odin      List widget   (scrollable, selectable)
         ├── paragraph.odin Paragraph widget (multi-span, aligned, scrollable)

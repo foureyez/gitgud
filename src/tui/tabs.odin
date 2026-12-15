@@ -11,11 +11,11 @@ Tabs :: struct {
 }
 
 tabs_new :: proc(titles: []string) -> Tabs {
-	return Tabs{
-		titles         = titles,
-		style          = STYLE_DEFAULT,
+	return Tabs {
+		titles = titles,
+		style = STYLE_DEFAULT,
 		selected_style = style_bold(style_fg(STYLE_DEFAULT, .Yellow)),
-		divider        = '│',
+		divider = '│',
 	}
 }
 
@@ -32,38 +32,18 @@ tabs_render :: proc(t: Tabs, buf: ^Buffer, area: Rect) {
 
 	x := tabs_area.x
 	y := tabs_area.y
+	right := rect_right(tabs_area)
 
-	// In Odin, `for value, index in slice` → title is the string, i is the int index.
+	// Renders: ‹space›‹title›‹space›‹divider› … with no divider after the last tab.
 	for title, i in t.titles {
-		if x >= tabs_area.x + tabs_area.width { break }
-
-		is_sel := i == t.selected
-		ts     := t.selected_style if is_sel else t.style
-
-		// Leading space.
-		if x < tabs_area.x + tabs_area.width {
-			buffer_set(buf, x, y, ' ', ts)
-			x += 1
+		ts := t.selected_style if i == t.selected else t.style
+		x = buffer_set_string(buf, x, y, " ", ts, right - x)
+		x = buffer_set_string(buf, x, y, title, ts, right - x)
+		x = buffer_set_string(buf, x, y, " ", ts, right - x)
+		if i < len(t.titles) - 1 && x < right {
+			x += buffer_set(buf, x, y, t.divider, t.style)
 		}
-
-		// Tab title.
-		for ch in title {
-			if x >= tabs_area.x + tabs_area.width { break }
-			buffer_set(buf, x, y, ch, ts)
-			x += 1
-		}
-
-		// Trailing space.
-		if x < tabs_area.x + tabs_area.width {
-			buffer_set(buf, x, y, ' ', ts)
-			x += 1
-		}
-
-		// Divider between tabs (not after the last one).
-		if i < len(t.titles) - 1 && x < tabs_area.x + tabs_area.width {
-			buffer_set(buf, x, y, t.divider, t.style)
-			x += 1
-		}
+		if x >= right { break }
 	}
 }
 

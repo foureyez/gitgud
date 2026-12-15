@@ -10,18 +10,14 @@ List_Item :: struct {
 List :: struct {
 	items:            []List_Item,
 	block:            Maybe(Block),
-	highlight_style:  Style,         // style applied to the selected row
-	highlight_symbol: string,         // symbol prepended to the selected row (e.g. "▶ ")
+	highlight_style:  Style,  // style applied to the selected row
+	highlight_symbol: string, // symbol prepended to the selected row (e.g. "▶ ")
 	selected:         int,
-	offset:           int,            // first visible row index
+	offset:           int, // first visible row index
 }
 
 list_new :: proc(items: []List_Item) -> List {
-	return List{
-		items            = items,
-		highlight_style  = style_reverse(STYLE_DEFAULT),
-		highlight_symbol = "▶ ",
-	}
+	return List{items = items, highlight_style = style_reverse(STYLE_DEFAULT), highlight_symbol = "▶ "}
 }
 
 // list_render draws the list into `buf` inside `area`.
@@ -37,37 +33,38 @@ list_render :: proc(l: ^List, buf: ^Buffer, area: Rect) {
 
 	if rect_is_empty(list_area) || len(l.items) == 0 { return }
 
-	symbol_width: u16 = 0
-	for _ in l.highlight_symbol { symbol_width += 1 }
+	symbol_width := min(u16(string_width(l.highlight_symbol)), list_area.width)
 
 	viewport := int(list_area.height)
 	list_scroll_to_selected(l, viewport)
 
 	for i := l.offset; i < min(l.offset + viewport, len(l.items)); i += 1 {
-		row  := list_area.y + u16(i - l.offset)
+		row := list_area.y + u16(i - l.offset)
 		item := l.items[i]
 
 		is_selected := i == l.selected
-		item_style  := item.style
+		item_style := item.style
 		if is_selected {
 			item_style = style_patch(item_style, l.highlight_style)
 			// Flood the full row so the highlight extends to the right edge.
 			buffer_fill(buf, Rect{list_area.x, row, list_area.width, 1}, ' ', item_style)
 		}
 
-		x := list_area.x
-		if is_selected && l.highlight_symbol != "" {
-			x = buffer_set_string(buf, x, row, l.highlight_symbol, item_style)
-		} else if symbol_width > 0 {
-			// Blank prefix to keep alignment with the selected indicator.
-			for k := u16(0); k < symbol_width; k += 1 {
-				buffer_set(buf, x + k, row, ' ', item_style)
-			}
-			x += symbol_width
+		// Unselected rows get a blank prefix to stay aligned with the symbol.
+		if is_selected {
+			buffer_set_string(buf, list_area.x, row, l.highlight_symbol, item_style, symbol_width)
+		} else {
+			buffer_fill(buf, Rect{list_area.x, row, symbol_width, 1}, ' ', item_style)
 		}
 
-		max_w := list_area.width - (x - list_area.x)
-		buffer_set_string_truncated(buf, x, row, item.text, item_style, max_w)
+		buffer_set_string_truncated(
+			buf,
+			list_area.x + symbol_width,
+			row,
+			item.text,
+			item_style,
+			list_area.width - symbol_width,
+		)
 	}
 }
 

@@ -1,4 +1,5 @@
 /build/
+/dist/
 /gitgud
 /gitgud.exe
 *.pdb

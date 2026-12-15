@@ -142,10 +142,24 @@ terminal, so `events.odin` is shared unchanged.
   `q` / `Ctrl+C` quit, arrow keys; diff scroll is clamped to the content
 - Frees `context.temp_allocator` once per frame (layout and paragraph scratch)
 
-### Tests (`src/tui/tui_test.odin`)
-`odin test src/tui` — escape-sequence parsing, layout solver, wide-rune buffer
-writes, frame diffing (stale-cell regression), paragraph scrolling, scrollbar
-thumb, colour codes.
+### Tests (`src/tui/*_test.odin`)
+`odin test src/tui` — 18 tests:
+
+| File | Covers |
+|------|--------|
+| `events_test.odin`   | Escape-sequence parser (CSI/SS3/tilde, modifiers, Alt, unknown sequences), input queue in `poll_event` |
+| `layout_test.odin`   | Constraint solver (Fill weights, Min/Max, rounding, spacing, margin, degenerate input), `Rect` helpers |
+| `buffer_test.odin`   | Bounds clipping, fill/resize, wide runes, tab expansion, truncation |
+| `terminal_test.odin` | Frame diffing incl. the stale-cell regression, exact ANSI output (cursor moves, SGR) |
+| `widgets_test.odin`  | Style/colour codes, Block, List scrolling, Tabs, Paragraph scroll/alignment, Scrollbar |
+
+### CI / Releases (GitHub Actions)
+- `ci.yml` — every PR and push to `main`: Linux runner runs the tests, a
+  cross-target `odin check` for Linux/macOS/Windows, and a release build.
+- `release.yml` — pushing a `vX.Y.Z` tag tests and builds natively on Linux
+  (amd64), macOS (arm64) and Windows (amd64), then creates a draft GitHub
+  Release with `.tar.gz`/`.zip` archives and `SHA256SUMS`. Running the workflow
+  manually with the tag publishes the draft (job uses the `release` environment).
 
 ---
 

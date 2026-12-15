@@ -26,6 +26,18 @@ odin test src/tui    # unit tests
 
 Requires [Odin](https://odin-lang.org/) in `$PATH` (or point to it via `ODIN=/path/to/odin bash build.sh`).
 
+## CI & releases
+
+- **Pull requests / `main`** ([ci.yml](.github/workflows/ci.yml)): Linux runner runs the
+  unit tests, compile-checks Linux/macOS/Windows targets, and builds.
+- **Releases** ([release.yml](.github/workflows/release.yml)):
+  1. `git tag v0.1.0 && git push origin v0.1.0` — tests and release builds run natively on
+     Linux, macOS and Windows; a **draft** release is created with the archives and `SHA256SUMS`.
+  2. Publish when ready: *Actions → Release → Run workflow* with the tag (or click
+     *Publish* on the draft). Tags with a `-` suffix (`v0.2.0-rc.1`) become pre-releases.
+
+The Odin version used by CI is pinned in [`.github/actions/setup-odin`](.github/actions/setup-odin/action.yml).
+
 ## Keybinds (Phase 1 demo)
 
 | Key         | Action                      |
@@ -54,7 +66,7 @@ gitgud/
         ├── terminal_posix.odin    Linux / macOS / BSD backend (termios)
         ├── terminal_windows.odin  Windows backend (console API + VT mode)
         ├── events.odin    Key types + escape sequence parser
-        ├── tui_test.odin  Unit tests
+        ├── *_test.odin    Unit tests (events, layout, buffer, terminal, widgets)
         ├── block.odin     Block widget  (borders, titles)
         ├── list.odin      List widget   (scrollable, selectable)
         ├── paragraph.odin Paragraph widget (multi-span, aligned, scrollable)

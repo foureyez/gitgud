@@ -14,6 +14,15 @@ bash build.sh release                                    # optimised build
 
 ```
 
+## CI
+
+- `.github/workflows/ci.yml` — PRs / main: Linux only (tests, cross `odin check`, build).
+- `.github/workflows/release.yml` — `v*.*.*` tag: native Linux/macOS/Windows test + release
+  build → draft release; manual `workflow_dispatch` with the tag publishes it.
+- Odin version is pinned in `.github/actions/setup-odin/action.yml` (`version` input);
+  bump it there and verify locally with that release before pushing.
+- Lint workflows: `actionlint` (`go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12`).
+
 ## Conventions
 
 - OS-specific code goes only in `src/tui/terminal_posix.odin` / `terminal_windows.odin`

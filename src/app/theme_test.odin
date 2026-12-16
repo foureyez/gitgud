@@ -204,14 +204,21 @@ test_config_warnings :: proc(t: ^testing.T) {
 	testing.expect(t, len(km.warnings) == 1 && strings.contains(km.warnings[0], "key.down"))
 }
 
-README :: #load("../../README.md", string)
+README_FILE :: #load("../../README.md", string)
+
+// readme_text is the README with Unix line endings: a Windows checkout may have CRLF.
+readme_text :: proc() -> string {
+	text, _ := strings.replace_all(README_FILE, "\r\n", "\n", context.temp_allocator)
+	return text
+}
 
 // Every ```ini example in the README must parse cleanly, so the docs cannot
 // drift from what the config parser accepts.
 @(test)
 test_readme_config_examples :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
-	rest := README
+	readme := readme_text()
+	rest := readme
 	blocks := 0
 	for {
 		start := strings.index(rest, "```ini\n")
@@ -239,12 +246,12 @@ test_readme_config_examples :: proc(t: ^testing.T) {
 	// Every setting and action the docs name exists, and every action has a row in the table.
 	for info in KEY_INFO {
 		if info.name == "" { continue }
-		testing.expectf(t, strings.contains(README, fmt.tprintf("| `%s` |", info.name)), "action %s missing from the README table", info.name)
+		testing.expectf(t, strings.contains(readme, fmt.tprintf("| `%s` |", info.name)), "action %s missing from the README table", info.name)
 	}
 	for setting in ([]string{"theme", "colors", "status_view", "left_width", "pull_strategy", "log_level", "log_max_size"}) {
-		testing.expectf(t, strings.contains(README, fmt.tprintf("| `%s` |", setting)), "setting %s missing from the README", setting)
+		testing.expectf(t, strings.contains(readme, fmt.tprintf("| `%s` |", setting)), "setting %s missing from the README", setting)
 	}
-	for theme in THEMES { testing.expectf(t, strings.contains(README, theme.name), "theme %s missing from the README", theme.name) }
+	for theme in THEMES { testing.expectf(t, strings.contains(readme, theme.name), "theme %s missing from the README", theme.name) }
 }
 
 // Every picture or file the README points at must exist, or GitHub shows a broken image.
@@ -253,7 +260,7 @@ test_readme_references_exist :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
 	root :: #directory + "/../../"
 	checked := 0
-	rest := README
+	rest := readme_text()
 	for {
 		i := strings.index(rest, "docs/screenshots/")
 		if i < 0 { break }

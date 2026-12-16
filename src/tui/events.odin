@@ -78,6 +78,12 @@ Mouse_Event :: struct {
 	mods:   Modifier_Keys,
 }
 
+// Focus_Event reports that the terminal window gained or lost focus (terminals
+// that support focus reporting, mode 1004, send it).
+Focus_Event :: struct {
+	focused: bool,
+}
+
 // Paste_Event carries bracketed-paste text (owned by the frame's temp allocator).
 Paste_Event :: struct {
 	text: string,
@@ -96,6 +102,7 @@ Event :: union {
 	Mouse_Event,
 	Resize_Event,
 	Paste_Event,
+	Focus_Event,
 	Custom_Event,
 }
 
@@ -154,6 +161,12 @@ parse_event :: proc(data: []byte) -> (Event, int) {
 @(private)
 parse_csi :: proc(data: []byte) -> (Event, int) {
 	if len(data) > 0 && data[0] == '<' { return parse_sgr_mouse(data[1:]) }
+	if len(data) > 0 {
+		switch data[0] {
+		case 'I': return Focus_Event{focused = true}, 1 // ESC [ I
+		case 'O': return Focus_Event{focused = false}, 1 // ESC [ O
+		}
+	}
 	params: [4]int
 	idx := 0
 	for b, i in data {

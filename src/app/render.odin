@@ -96,10 +96,10 @@ compute_frame :: proc(state: ^App_State, area: tui.Rect) {
 
 	// ── Blocks (the focused pane draws a thick cyan border) and inner rects.
 	did := detail_view_id(state)
-	f.blocks[.Status] = pane_block(pane_title(state, .Status, ""), state.focus == .Status)
+	f.blocks[.Status] = pane_block(pane_title(state, .Status, filter_suffix(state, .Status)), state.focus == .Status)
 	f.blocks[.Branches] = pane_block("", state.focus == .Branches) // the title is drawn by paint_refs_title
-	f.blocks[.Commits] = pane_block(pane_title(state, .Commits, commits_suffix(state)), state.focus == .Commits)
-	f.blocks[.Stash] = pane_block(pane_title(state, .Stash, stash_suffix(state)), state.focus == .Stash)
+	f.blocks[.Commits] = pane_block(pane_title(state, .Commits, fmt.tprintf("%s%s", commits_suffix(state), filter_suffix(state, .Commits))), state.focus == .Commits)
+	f.blocks[.Stash] = pane_block(pane_title(state, .Stash, fmt.tprintf("%s%s", stash_suffix(state), filter_suffix(state, .Stashes))), state.focus == .Stash)
 	f.blocks[.Detail] = pane_block(DETAIL_TITLES[did], state.focus == .Detail)
 	for p in Panel { f.inners[p] = tui.block_inner(f.blocks[p], f.rects[p]) }
 	f.diff_height = int(f.inners[.Detail].height)
@@ -145,6 +145,13 @@ pane_key :: proc(state: ^App_State, p: Panel) -> string {
 	if p == .Detail { return "" }
 	keys := state.keymap.keys[Action(int(Action.Pane_1) + int(p))]
 	return key_display(keys[0]) if len(keys) > 0 else ""
+}
+
+// filter_suffix marks a filtered list in its title: " · /text".
+@(private = "file")
+filter_suffix :: proc(state: ^App_State, id: View_Id) -> string {
+	if f := state.views[id].filter; f != "" { return fmt.tprintf(" · /%s", f) }
+	return ""
 }
 
 // stash_suffix shows how many stashes there are, since a collapsed Stash pane
@@ -255,8 +262,35 @@ paint_list :: proc(state: ^App_State, buf: ^tui.Buffer, id: View_Id, block: tui.
 	tui.list_render(list, buf, inner, &v.list_state)
 
 	if len(v.items) == 0 && !tui.rect_is_empty(inner) {
+		if state.repo == .Failed {
+			paint_repo_failure(state, buf, inner, id == .Status)
+			return
+		}
 		msg := EMPTY_TEXT[id] if v.loaded else "Loading…"
+		if v.filter != "" { msg = fmt.tprintf("Nothing matches \"%s\"", v.filter) }
 		tui.buffer_set_string_truncated(buf, inner.x + 1, inner.y, msg, S.status, max(inner.width, 1) - 1)
+	}
+}
+
+// paint_repo_failure explains, in the Status pane, why no repository is shown and
+// what to do about it; the other lists just say there is none.
+@(private = "file")
+paint_repo_failure :: proc(state: ^App_State, buf: ^tui.Buffer, inner: tui.Rect, main_pane: bool) {
+	w := max(inner.width, 1) - 1
+	if !main_pane {
+		tui.buffer_set_string_truncated(buf, inner.x + 1, inner.y, "No repository", S.status, w)
+		return
+	}
+	y := u16(0)
+	for line, i in repo_failure_lines(state) {
+		style := S.header if i == 0 else S.status
+		wrapped := word_wrap(line, int(w)) if line != "" else "\n"
+		rest := wrapped
+		for part in strings.split_lines_iterator(&rest) { // long sentences wrap to the pane instead of being cut off
+			if y >= inner.height { return }
+			tui.buffer_set_string_truncated(buf, inner.x + 1, inner.y + y, part, style, w)
+			y += 1
+		}
 	}
 }
 
@@ -298,9 +332,15 @@ paint_status_bar :: proc(state: ^App_State, area: tui.Rect, buf: ^tui.Buffer) {
 	if right_w >= int(area.width) { right_w = 0 }
 
 	// The hints get what is left, so they are never drawn under the right-hand label.
-	table := hint_bindings(state)
 	hints_width := max(int(area.width) - 1 - right_w, 0)
-	tui.hints_render(table, buf, tui.Rect{area.x + 1, area.y, u16(hints_width), 1}, S.key, S.status)
+	if state.filtering {
+		// The filter prompt takes the place of the hints: "/text".
+		tui.buffer_set_string(buf, area.x + 1, area.y, "/", S.key, 1)
+		prompt := tui.Rect{area.x + 2, area.y, u16(max(hints_width - 1, 0)), 1}
+		tui.text_edit_render(&state.filter_edit, buf, prompt, S.status, true)
+	} else {
+		tui.hints_render(hint_bindings(state), buf, tui.Rect{area.x + 1, area.y, u16(hints_width), 1}, S.key, S.status)
+	}
 	if right_w == 0 { return }
 
 	right_x := area.x + area.width - u16(right_w)
@@ -329,6 +369,12 @@ activity_label :: proc(state: ^App_State) -> string {
 	case .Push: text = "Pushing"
 	case .Pull: text = "Pulling"
 	case .Discard: text = "Discarding changes"
+	case .Init: text = "Creating the repository"
+	case .Stash: text = "Working on a stash"
+	case .Fetch: text = "Fetching"
+	case .Last_Message: text = "Reading the last commit"
+	case .Copy: text = "Copying"
+	case .Branch: text = "Updating branches"
 	}
 	if len(state.activity) > 1 { return fmt.tprintf("⟳ %s… +%d", text, len(state.activity) - 1) }
 	return fmt.tprintf("⟳ %s…", text)
@@ -338,10 +384,10 @@ activity_label :: proc(state: ^App_State) -> string {
 @(private = "file")
 activity_priority :: proc(k: Task_Kind) -> int {
 	switch k {
-	case .Commit, .Push, .Pull: return 4
-	case .Checkout, .Stage, .Discard: return 3
+	case .Commit, .Push, .Pull, .Fetch: return 4
+	case .Checkout, .Stage, .Discard, .Init, .Stash, .Branch: return 3
 	case .List: return 2
-	case .Detail: return 1
+	case .Detail, .Last_Message, .Copy: return 1
 	case .None, .Root: return 0
 	}
 	return 0
@@ -416,6 +462,10 @@ paint_modal :: proc(state: ^App_State, buf: ^tui.Buffer, area: tui.Rect) {
 		paint_palette(state, buf, area)
 		return
 	}
+	if m.kind == .Input {
+		paint_input_form(state, buf, area)
+		return
+	}
 	width := clamp(u16(64), 24, max(area.width, 4) - 2)
 	text_w := int(width) - 4
 	wrapped := word_wrap(m.body, text_w)
@@ -444,8 +494,20 @@ paint_modal :: proc(state: ^App_State, buf: ^tui.Buffer, area: tui.Rect) {
 // COMMIT_HINTS are shown in the status bar while the commit form is open.
 @(private = "file")
 STRICT_CONFIRM_HINTS := []Binding {
-	{label = "y", desc = "yes, discard"},
+	{label = "y", desc = "yes"},
 	{label = "n/Esc", desc = "no"},
+}
+
+INPUT_HINTS := []Binding {
+	{label = "Enter", desc = "create"},
+	{label = "Esc", desc = "cancel"},
+}
+
+AMEND_HINTS := []Binding {
+	{label = "Enter", desc = "amend"},
+	{label = "Alt+Enter", desc = "newline"},
+	{label = "Tab", desc = "switch field"},
+	{label = "Esc", desc = "cancel"},
 }
 
 COMMIT_HINTS := []Binding {
@@ -458,17 +520,40 @@ COMMIT_HINTS := []Binding {
 // hint_bindings returns the bindings worth advertising right now: a dialog's
 // own keys while it is open, otherwise the configured hints that apply here
 // (the same test apply_action uses). Allocated from the frame's temp allocator.
-@(private = "file")
 hint_bindings :: proc(state: ^App_State) -> []Binding {
-	if state.modal.kind == .Commit { return COMMIT_HINTS }
+	if state.modal.kind == .Commit { return AMEND_HINTS if state.modal.form.amend else COMMIT_HINTS }
 	if state.modal.kind == .Palette { return PALETTE_HINTS }
+	if state.modal.kind == .Input { return INPUT_HINTS }
 	if state.modal.kind == .Confirm && state.modal.strict { return STRICT_CONFIRM_HINTS }
 	if state.modal.kind != .None || state.show_help { return key_bindings(state) }
-	out := make([dynamic]Binding, 0, len(state.keymap.hints), context.temp_allocator)
+	out := make([dynamic]Binding, 0, len(state.keymap.hints) + 1, context.temp_allocator)
+	if focused_list_filter(state) != "" { append(&out, Binding{label = "Esc", desc = "clear filter"}) } // first: it is what Esc does now
 	for h_ in state.keymap.hints {
 		h := h_
 		if !action_available(state, h.action) { continue }
-		if h.action == .Activate { h.desc = "stage" if context_pane(state) == .Status else "checkout" }
+		if h.action == .Activate {
+			#partial switch context_pane(state) {
+			case .Status: h.desc = "stage"
+			case .Stash: h.desc = "apply"
+			case: h.desc = "checkout"
+			}
+		}
+		if h.action == .Copy {
+			#partial switch context_pane(state) {
+			case .Status: h.desc = "copy path"
+			case .Stash: h.desc = "copy name"
+			case .Branches: h.desc = "copy name"
+			case: h.desc = "copy hash"
+			}
+		}
+		if h.action == .Delete {
+			#partial switch context_pane(state) {
+			case .Status: h.desc = "discard"
+			case .Stash: h.desc = "drop"
+			case: h.desc = "delete"
+			}
+		}
+		if h.action == .Branch_New && context_pane(state) != .Branches { continue }
 		if h.action == .Maximize && state.maximized { h.desc = "restore" }
 		append(&out, h)
 	}
@@ -513,7 +598,8 @@ paint_commit_form :: proc(state: ^App_State, buf: ^tui.Buffer, area: tui.Rect) {
 		err_lines = tui.paragraph_index({tui.Span{word_wrap(form.error, inner_w), S.untracked}}, inner_w, context.temp_allocator)
 	}
 	err_h := min(len(err_lines.lines), 4)
-	height := min(u16(2 + 3 + 7 + err_h + 1), max(area.height, 3) - 2)
+	note_h := 1 if form.note != "" else 0
+	height := min(u16(2 + 3 + 7 + err_h + 1 + note_h), max(area.height, 3) - 2)
 	popup := tui.rect_centered(area, width, height)
 	tui.buffer_clear(buf, popup)
 
@@ -525,7 +611,7 @@ paint_commit_form :: proc(state: ^App_State, buf: ^tui.Buffer, area: tui.Rect) {
 	// subject (3 rows) | description (rest) | error | hint
 	hint_h := u16(1)
 	subject_rect := tui.Rect{inner.x, inner.y, inner.width, 3}
-	body_h := inner.height - 3 - hint_h - u16(err_h)
+	body_h := inner.height - 3 - hint_h - u16(err_h) - u16(note_h)
 	body_rect := tui.Rect{inner.x, inner.y + 3, inner.width, max(body_h, 3)}
 	err_rect := tui.Rect{inner.x + 1, body_rect.y + body_rect.height, inner.width - 2, u16(err_h)}
 	hint_y := tui.rect_bottom(inner) - 1
@@ -540,11 +626,15 @@ paint_commit_form :: proc(state: ^App_State, buf: ^tui.Buffer, area: tui.Rect) {
 	tui.text_edit_render(&form.body, buf, tui.block_inner(body_block, body_rect), tui.STYLE_DEFAULT, form.field == .Body && !form.busy)
 
 	if err_h > 0 { tui.paragraph_render(tui.Paragraph{lines = err_lines.lines}, buf, err_rect) }
-	hint := "Committing…" if form.busy else "Enter commit  Alt+Enter newline  Tab switch  Esc cancel"
+	verb, doing := "commit", "Committing…"
+	if form.amend { verb, doing = "amend", "Amending…" }
+	hint := doing if form.busy else fmt.tprintf("Enter %s  Alt+Enter newline  Tab switch  Esc cancel", verb)
 	tui.buffer_set_string_truncated(buf, inner.x + 1, hint_y, hint, S.key, inner.width - 1)
+	if form.note != "" && hint_y > inner.y {
+		tui.buffer_set_string_truncated(buf, inner.x + 1, hint_y - 1, form.note, S.activity, inner.width - 1)
+	}
 }
 
-@(private = "file")
 commit_field_block :: proc(title: string, focused: bool) -> tui.Block {
 	return tui.Block {
 		title          = title,

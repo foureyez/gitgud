@@ -275,3 +275,13 @@ Build script: `odin build src -out:build/gitgud -vet` plus `-debug` (default) or
 ### Discarding changes
 
 `d` in the Status pane discards the selected file's changes, or every change under the selected folder, after a strict confirmation (only `y` confirms). The plan (`git.discard_plan`) restores tracked paths from HEAD (staged and unstaged), removes staged new files, deletes untracked files and skips conflicts; it is computed from the status entries and described in the dialog before anything runs.
+
+### Round 2: everyday workflow and robustness
+
+- Not-a-repository / missing-git screen with `git init`; history pages in as you scroll (300 at a time); the lists refresh when
+  git's files change or the window regains focus (`auto_refresh`); a file's staged and unstaged changes are shown as two parts;
+  a detached HEAD shows its hash; control characters in names are displayed safely.
+- Stash apply / pop / drop (by commit hash); new branch (name dialog), delete branch / tag / remote branch (force question for an
+  unmerged branch); fetch (`--all --prune`); amend (reword and add staged, with a pushed-commit warning); copy a hash / name / path
+  (clipboard tool, OSC 52 over ssh); `/` filter for every list.
+- Next: hunk / line staging, a real file watcher (inotify / kqueue / ReadDirectoryChanges), stash create, rename branch, merge / rebase.

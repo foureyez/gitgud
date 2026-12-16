@@ -1,6 +1,7 @@
 package app
 
 import "base:runtime"
+import "core:fmt"
 import "core:mem"
 import "core:slice"
 import "core:strings"
@@ -408,4 +409,110 @@ test_shutdown_waits_for_workers_and_frees_results :: proc(t: ^testing.T) {
 	testing.expect_value(t, leaks, 0)
 	testing.expect_value(t, tui.tasks_running(), 0)
 	testing.expect(t, tui.next_posted() == nil, "no result may be left in the queue")
+}
+
+@(test)
+test_commits_page_in_as_you_scroll :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	make_log :: proc(n: int) -> git.Commit_List {
+		sb := strings.builder_make(context.temp_allocator)
+		for i in 0 ..< n { fmt.sbprintf(&sb, "h%d\x1fAda\x1f1700000000\x1f\x1fsubject %d\x00", i, i) }
+		return git.log_parse(strings.clone(strings.to_string(sb)))
+	}
+	state := app_init()
+	defer app_destroy(&state)
+	state.repo = .Ready
+	v := &state.views[.Commits]
+
+	// Nothing is requested before the log is loaded, nor while it is loading.
+	testing.expect(t, !commits_want_more(v))
+	v.limit = COMMITS_PAGE
+	view_set_source(v, make_log(COMMITS_PAGE))
+	v.loading = true
+	v.list_state.selected = COMMITS_PAGE - 1
+	testing.expect(t, !commits_want_more(v))
+	v.loading = false
+
+	// Near the top of a full page: no. Within COMMITS_PREFETCH rows of its end: yes.
+	v.list_state.selected = 0
+	testing.expect(t, !commits_want_more(v))
+	v.list_state.selected = COMMITS_PAGE - COMMITS_PREFETCH - 1
+	testing.expect(t, !commits_want_more(v))
+	v.list_state.selected = COMMITS_PAGE - COMMITS_PREFETCH
+	testing.expect(t, commits_want_more(v))
+
+	// A result with fewer commits than asked for means the history is complete: never ask again.
+	state.next_seq = 5
+	v.list_seq = 5
+	v.loading = true
+	v.limit = COMMITS_PAGE
+	res := new(Result)
+	res.kind, res.view, res.seq = .List, .Commits, 5
+	res.payload = make_log(42)
+	apply_list(&state, res)
+	delete(res.key); delete(res.text); delete(res.err); free(res)
+	testing.expect(t, v.exhausted)
+	v.list_state.selected = len(v.items) - 1
+	testing.expect(t, !commits_want_more(v))
+
+	// A full page leaves it open, and choosing another branch starts over (new limit, not exhausted).
+	v.exhausted = false
+	view_reset(v)
+	testing.expect_value(t, v.limit, 0)
+	testing.expect(t, !v.exhausted)
+}
+
+@(test)
+test_staged_unstaged_headings_are_styled :: proc(t: ^testing.T) {
+	text := "── Staged: will be committed ──\ndiff --git a/f b/f\n+one\n── Unstaged: not staged yet ──\n+two\n"
+	spans := colorize_diff(text)
+	defer delete(spans)
+	testing.expect_value(t, len(spans), 5)
+	testing.expect_value(t, spans[0].style, S.header)
+	testing.expect_value(t, spans[3].style, S.header)
+	testing.expect_value(t, spans[2].style, S.diff_add) // ordinary lines are unaffected
+	testing.expect_value(t, spans[4].style, S.diff_add)
+}
+
+@(test)
+test_printable_shows_control_characters :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	alloc := context.temp_allocator
+	testing.expect_value(t, printable("plain name.txt", alloc), "plain name.txt")
+	testing.expect_value(t, printable("ünï.txt", alloc), "ünï.txt") // non-ASCII text is not touched
+	testing.expect_value(t, printable("new\nline.txt", alloc), "new␊line.txt")
+	testing.expect_value(t, printable("a\tb", alloc), "a␉b")
+	testing.expect_value(t, printable("x\x1b]0;title\x07y", alloc), "x␛]0;title␇y") // the escape sequence is inert text
+	testing.expect_value(t, printable("del\x7f", alloc), "del␡")
+	testing.expect_value(t, printable("c1\u009bcsi", alloc), "c1\uFFFDcsi")
+
+	// Rows built from such names are safe and readable.
+	state := app_init()
+	defer app_destroy(&state)
+	state.views[.Status].tree = false
+	view_set_source(&state.views[.Status], git.status_parse(strings.clone("? new\nline.txt\x00? esc\x1b[2Jname\x00")))
+	items := state.views[.Status].items
+	testing.expect_value(t, items[0].text, "?? new␊line.txt")
+	testing.expect_value(t, items[1].text, "?? esc␛[2Jname")
+}
+
+@(test)
+test_detached_head_title_has_the_hash :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	state := app_init()
+	defer app_destroy(&state)
+	st := git.status_parse(strings.clone("# branch.oid 0123456789abcdef0123456789abcdef01234567\x00# branch.head (detached)\x00"))
+	defer git.status_free(&st)
+	set_title(&state, st)
+	testing.expect_value(t, state.title, " gitgud  (detached at 0123456) ")
+
+	named := git.status_parse(strings.clone("# branch.oid 0123456789abcdef0123456789abcdef01234567\x00# branch.head main\x00"))
+	defer git.status_free(&named)
+	set_title(&state, named)
+	testing.expect_value(t, state.title, " gitgud  main ")
+
+	unborn := git.status_parse(strings.clone("# branch.oid (initial)\x00# branch.head main\x00"))
+	defer git.status_free(&unborn)
+	set_title(&state, unborn)
+	testing.expect_value(t, state.title, " gitgud  main ")
 }

@@ -78,6 +78,10 @@ shortcuts) without leaving gitgud. Changes apply immediately and are saved to yo
 <td width="50%"><a href="docs/screenshots/discard.png"><img src="docs/screenshots/discard.png" alt="Confirming the discard of a folder's changes"></a><br><sub><code>d</code> discards a file's or folder's changes, after asking.</sub></td>
 <td width="50%"><a href="docs/screenshots/zoom.png"><img src="docs/screenshots/zoom.png" alt="The diff zoomed to full screen"></a><br><sub><code>z</code> zooms the diff to full screen.</sub></td>
 </tr>
+<tr>
+<td width="50%"><a href="docs/screenshots/new-branch.png"><img src="docs/screenshots/new-branch.png" alt="The new branch dialog"></a><br><sub><code>n</code> starts a branch from the selected one.</sub></td>
+<td width="50%"><a href="docs/screenshots/amend.png"><img src="docs/screenshots/amend.png" alt="Amending the last commit"></a><br><sub><code>A</code> amends the last commit, warning if it is already pushed.</sub></td>
+</tr>
 </table>
 
 <sub>The pictures are generated from the real app by [`tools/screenshots.py`](tools/screenshots.py) (see [Development](#development)).</sub>
@@ -231,9 +235,67 @@ start another while one is still running you get "Busy: still pushing, try again
 two commands racing on the index; reading (browsing, diffs) is never blocked. Quitting while a git
 command is still running waits for it to finish and says so, so an operation is never cut in half.
 
+### Stashes, branches and syncing
+
+| Key | Where | What it does |
+|---|---|---|
+| `Space` | Stash | **Apply** the selected stash (it stays in the list) |
+| `u` | Stash | **Pop** it: apply, then delete it (asks; if applying conflicts, the stash is kept) |
+| `d` | Stash | **Drop** it (asks, `y` only). The dialog shows `git stash store <hash>`, which brings it back for a while |
+| `n` | Branches | **New branch** from the selected branch, tag or remote branch (from `HEAD` when another pane is focused). A small dialog asks for the name, keeps what you typed if git refuses it, and checks the new branch out |
+| `d` | Branches | **Delete** the selected local branch (git refuses an unmerged one, then gitgud asks again before forcing it), tag, or remote branch (asks strictly: it changes the server) |
+| `f` | anywhere | **Fetch** all remotes and forget remote branches that were deleted there |
+| `A` | anywhere | **Amend** the last commit: the commit form opens with its message, whatever is staged is added to it. If the commit is already on the remote the form warns that pushing will need a force-push |
+| `y` | any list | **Copy** to the clipboard: the full hash (Commits), the name (Branches, Stash) or the path (Status) |
+
+<p align="center"><img src="docs/screenshots/stash-drop.png" alt="Confirming a stash drop" width="700"></p>
+
+Stashes are identified by their commit, not by their position in the list, so if the list changes in another
+terminal while you are looking at it, `Space`, `u` and `d` still act on the stash you selected (or tell you it is gone).
+Everything that changes the repository runs one at a time, like stage, commit and push.
+
+*Copy* uses your system's clipboard tool (`pbcopy`, `clip`, `wl-copy`, `xclip`, `xsel`). Over ssh, or if there is none,
+gitgud asks the terminal to do it with the OSC 52 escape sequence, which most modern terminals support
+(iTerm2, kitty, WezTerm, Windows Terminal, Alacritty, foot, tmux with `set-clipboard on`; Terminal.app does not).
+
+### Filtering a list
+
+`/` opens a prompt at the bottom of the screen for the list you are in. As you type, the list keeps only the rows
+that contain the text (any case): a path in Status, a hash, author, subject or branch name in Commits, a branch or
+tag name in Branches, a stash's name or message. In the Status tree, folders that contain a match are shown open.
+
+<p align="center"><img src="docs/screenshots/filter.png" alt="Status filtered by 'app'" width="700"></p>
+
+`Enter` keeps the filter (the title shows `· /app`), `Esc` clears it, and while it is open `↑` `↓` still move
+through the matches. Commits are filtered among those already loaded.
+
+### Staying up to date
+
+- **Staged and unstaged changes are shown separately.** A file with both (`MM`) shows its diff in two parts, *Staged:
+  will be committed* and *Unstaged: not staged yet*, so you can see what the commit will contain.
+
+  <p align="center"><img src="docs/screenshots/staged-unstaged.png" alt="A file's diff split into staged and unstaged parts" width="700"></p>
+- **The lists refresh by themselves.** When another terminal commits, stages, checks out, stashes or fetches, gitgud
+  notices within about a second. When the window regains focus (terminals that report focus: iTerm2, kitty, WezTerm,
+  Windows Terminal, tmux with `focus-events on`, ...) everything is reloaded, which also picks up files you edited in an
+  editor. `r` always reloads, and `auto_refresh = false` turns the automatic part off.
+- **History loads as you scroll.** The Commits pane starts with 300 commits and loads the next 300 when you get near the
+  end, until the history is complete.
+- **Odd names are shown safely.** Control characters in file names, branch names or commit messages are displayed as
+  visible symbols (`␛`, `␊`, `␉`), never sent to your terminal.
+
+### When there is no repository
+
+If you start gitgud outside a git repository, or `git` is not installed, the Status pane says so instead of showing
+"Loading…": which folder you are in, and what to do. Press `i` to create a repository there (`git init`, after asking),
+`r` to look again, or `q` to quit.
+
+<p align="center"><img src="docs/screenshots/not-a-repo.png" alt="gitgud started outside a repository" width="700"></p>
+
 ### Discarding changes
 
-In the Status pane, `d` throws away the changes of the selected file, or of **every changed file under the selected
+In the Status pane (`d` means "delete the selected thing" and follows the pane: see [Stashes, branches and
+syncing](#stashes-branches-and-syncing) for the others), `d` throws away the changes of the selected file, or of **every changed file under the selected
 folder** (tree view). gitgud always asks first, and says exactly what will happen:
 
 <p align="center"><img src="docs/screenshots/discard.png" alt="The confirmation dialog for discarding the changes in a folder" width="760"></p>
@@ -247,8 +309,8 @@ folder** (tree view). gitgud always asks first, and says exactly what will happe
 | in conflict | is skipped: resolve the conflict first |
 
 Only `y` confirms: `Enter` deliberately does not, and `n`, `Esc` and `q` cancel. **It cannot be undone**, because
-git does not keep discarded edits (stash them first if you are unsure). `d` only works while the Status
-pane is the one you are looking at, so it never acts on a list you did not mean.
+git does not keep discarded edits (stash them first if you are unsure). `d` only acts on the list you
+are looking at, so it never touches something you did not mean.
 
 ### The command palette
 
@@ -260,8 +322,8 @@ Press **`Ctrl+P`** anywhere. The palette lists the app's settings and commands; 
 - **Change a setting**: choose a *Settings* entry, then a value. The new value takes effect at once and is
   written to your [config file](#where-the-config-file-lives).
   - **Theme** previews live: move through the list and the whole app changes colour; `Enter` keeps one, `Esc` goes back.
-  - **Colours**, **Status view** (tree / flat), **Left column width** (also previewed live), **Pull strategy**
-    and **Log level** (applies on the next start).
+  - **Colours**, **Status view** (tree / flat), **Left column width** (also previewed live), **Pull strategy**,
+    **Auto refresh** and **Log level** (applies on the next start).
 - **Edit keyboard shortcuts**: *Settings: Keyboard shortcuts* lists every action with its keys. Pick one, choose
   *Change the shortcut…* (or *Add another shortcut…*), and **press the key you want**. If another action
   already uses that key it moves to this one; the palette tells you which. *Reset to the default* and
@@ -281,9 +343,16 @@ change lasts only until you quit.
 | Browse a branch's history | `2`, select the branch, then `3` (or `Enter`): the Commits pane lists its commits |
 | Read a commit | `3`, select it, `Enter` to focus the diff and scroll with `j` / `k` |
 | Look at a stash | `4`: the diff shows the stash's patch |
+| Apply, pop or drop a stash | `4`, select it, `Space` (apply), `u` (pop) or `d` (drop) |
+| Start a branch | `n` (from the selected branch if Branches is focused), type the name, `Enter` |
+| Delete a branch or tag | `2`, select it, `d` |
+| Download new commits | `f` |
+| Fix the last commit | `A` (edit the message, add what is staged) |
+| Find a file, commit or branch | `/`, type; `Esc` clears |
+| Copy a commit hash, branch name or path | `y` |
 | Read a long diff | `z` makes the diff full screen; `Esc` or `z` goes back |
 | Get a big list | `.` maximizes the focused list; `Tab` / `1`–`4` switch lists while staying maximized |
-| Pick up changes made outside gitgud | `r` reloads every list (there is no file watcher yet) |
+| Pick up changes made outside gitgud | Nothing to do: gitgud reloads by itself (`r` forces it). See [Staying up to date](#staying-up-to-date) |
 | Change the theme | `Ctrl+P`, `theme`, `Enter`, move to preview, `Enter` (or set `theme = ...` in the [config file](#configuration)) |
 | Throw away changes to a file or folder | In Status, select it and press `d`, then `y` to confirm (see [Discarding changes](#discarding-changes)) |
 | Rebind a key | `Ctrl+P`, `shortcuts`, pick the action, *Change the shortcut…*, press the new key |
@@ -299,7 +368,10 @@ change lasts only until you quit.
 | `Enter` / `Esc` | Move focus inward (list → diff; Branches → its commits → diff) / back out |
 | `Space` | The action for the selection in the focused pane: stage in Status, check out in Branches |
 | `s` `o` | The same two actions, usable from any pane |
-| `d` | Discard the changes of the selected file or folder (Status pane only; asks first) |
+| `d` | Delete the selected item, asking first: discard changes (Status), drop a stash (Stash), delete a branch or tag (Branches) |
+| `Space` `u` | Stash: apply / pop the selected stash |
+| `n` `f` `A` | New branch, fetch, amend the last commit |
+| `/` `y` | Filter the focused list; copy its selected hash / name / path |
 | `c` `a` `P` `p` `[` `]` | Commit, stage all, push, pull, previous / next Branches tab: they work whichever pane has focus |
 | `Ctrl+P` | Command palette: run commands, change settings, edit shortcuts |
 | `?` | Show all keys. `q` quits |
@@ -352,6 +424,7 @@ default such as `# key.commit = c`), keeps everything else byte for byte, and re
 | `status_view` | `tree`, `flat` | `tree` | Status pane as a folder tree (stage a whole folder at once) or one row per file. |
 | `left_width` | `15` – `85` | `38` | Width of the four lists, as a percent of the screen. |
 | `pull_strategy` | `ff-only`, `merge`, `rebase` | `ff-only` | How `p` integrates remote changes. |
+| `auto_refresh` | `true`, `false` | `true` | Reload the lists when git's files change or the window regains focus. |
 | `log_level` | `off`, `debug`, `info`, `warn`, `error` | `info` | How much goes to `gitgud.log`. |
 | `log_max_size` | bytes | `1048576` | When the log grows past this it is rotated to `gitgud.log.1`; `.1`–`.3` are kept. |
 | `key.<action>` | key list, see below | per action | Rebind a shortcut. |
@@ -408,9 +481,9 @@ action then responds to any of them:
 For example (comments go on their own line, never after a value):
 
 ```ini
-# move with n / e instead of j / k, and Ctrl+N as a second key for down
-key.down   = n, ctrl+n
-key.up     = e
+# Ctrl+N / Ctrl+E as extra keys for moving down / up
+key.down   = j, down, ctrl+n
+key.up     = k, up, ctrl+e
 key.commit = ctrl+k
 key.push   = ctrl+g
 # "none" unbinds an action
@@ -428,8 +501,10 @@ settings claim the same key, the action that comes first in the table below keep
 invalid key lists, are logged. The commit form and confirmation dialogs keep fixed keys.
 
 **Global keys.** All shortcuts work whichever pane has focus, except the ones that mean "the selection
-here" (`activate` / `Space`, moving, `Enter` / `Esc`) and `discard`, which only works in the Status pane because it
-is destructive. `stage` and `checkout` are the pane-independent
+here": `activate` (`Space`), `delete` (`d`), `copy` (`y`), the stash keys, moving, and `Enter` / `Esc`. Those act on the list
+you are looking at, so a destructive key never touches a list you did not mean. Actions with no default key
+(`discard`, `stash_apply`, `stash_drop`, `branch_delete`) are the explicit forms of what `d` and `Space` do in a pane; they
+are in the palette and you can bind a key to them. `stage` and `checkout` are the pane-independent
 versions of what `Space` does in the Status and Branches panes.
 
 All actions and their defaults:
@@ -456,7 +531,18 @@ All actions and their defaults:
 | `top` | `g`, `Home` | Jump to top |
 | `bottom` | `G`, `End` | Jump to bottom |
 | `refresh` | `r` | Reload every list |
-| `discard` | `d` | Discard all changes to the selected file or folder (Status pane, asks first) |
+| `init` | `i` | Create a git repository in this folder (offered when there is none) |
+| `delete` | `d` | Delete the selected item, asking first: discard changes (Status), drop a stash (Stash) |
+| `discard` | (none: use the palette) | Discard all changes to the selected file or folder (Status pane, asks first) |
+| `filter` | `/` | Filter the focused list: type to keep only rows containing the text (Enter keeps it, Esc clears it) |
+| `copy` | `y` | Copy to the clipboard: commit hash (Commits), branch / tag name (Branches), file path (Status), stash name (Stash) |
+| `amend` | `A` | Amend the last commit: edit its message and add what is staged |
+| `fetch` | `f` | Fetch all remotes and forget branches deleted there |
+| `branch_new` | `n` | Create a branch (from the selected ref in the Branches pane, else from HEAD) and switch to it |
+| `branch_delete` | (none: use the palette) | Delete the selected branch, tag or remote branch (Branches pane, asks first) |
+| `stash_apply` | (none: use the palette) | Apply the selected stash, keeping it (Stash pane; Space does this too) |
+| `stash_pop` | `u` | Apply the selected stash and drop it (Stash pane, asks first) |
+| `stash_drop` | (none: use the palette) | Delete the selected stash (Stash pane, asks first) |
 | `stage_all` | `a` | Stage / unstage all changes |
 | `stage` | `s` | Stage / unstage the selected change or folder (from any pane) |
 | `checkout` | `o` | Check out the selected branch / tag (from any pane) |
@@ -504,6 +590,8 @@ key.stage = space, s
 | Colours look washed out or wrong | Set `colors = 256` or `16`, or try `theme = default`. Under tmux, enable true-colour passthrough and set `colors = truecolor`. |
 | A theme's background shows as stripes or a different shade | Your terminal has less than true colour: use `colors = truecolor` if it supports it, otherwise accept the 256-colour approximation. |
 | "Not saved: ..." after changing something in the palette | The config file or its directory is not writable (the message says why). The change works until you quit; fix the permissions or edit the file elsewhere. |
+| The lists do not refresh when I come back to the window | Your terminal does not report focus changes (macOS Terminal.app does not; tmux needs `set -g focus-events on`). Changes made with git in another terminal are still noticed within a second; for edits in an editor press `r`. |
+| `y` copies nothing in my terminal | gitgud uses a clipboard tool when there is one and OSC 52 otherwise (always over ssh). Terminals that ignore OSC 52 (Terminal.app, the VS Code terminal by default) need a tool such as `pbcopy` / `xclip` on the same machine. In tmux set `set -g set-clipboard on`. |
 | A setting has no effect | Settings are read at startup: restart. Then look for a warning in `gitgud.log`. |
 | A key does nothing | Press `?` for the live key list. Another action of yours may have taken the key (see Conflicts); check `gitgud.log`. |
 | "git: command not found" or errors on every pane | `git` must be on the `PATH` that gitgud is started with. |

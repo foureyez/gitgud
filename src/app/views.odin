@@ -79,6 +79,9 @@ View :: struct {
 	loading:        bool, // a list load is in flight
 	list_seq:       int, // newest requested list load; older results are dropped
 	list_ref:       string, // owned; Commits only: the ref whose log this view shows
+	filter:         string, // owned; only rows containing this text (any case) are listed
+	limit:          int, // Commits only: how many commits are requested (grows as you scroll down)
+	exhausted:      bool, // Commits only: the log has no more commits than were loaded
 
 	detail:         tui.Paragraph_Lines,
 	detail_text:    string, // owned; the detail's spans slice into it
@@ -94,6 +97,7 @@ view_destroy :: proc(v: ^View) {
 	view_free_detail(v)
 	delete(v.detail_key)
 	delete(v.list_ref)
+	delete(v.filter)
 	for k in v.collapsed { delete(k) }
 	delete(v.collapsed)
 	if v.arena_ready { virtual.arena_destroy(&v.arena) }
@@ -132,6 +136,8 @@ view_set_detail :: proc(v: ^View, text: string, lines: tui.Paragraph_Lines) {
 
 // view_reset empties the view (list, detail, selection) as if never loaded.
 view_reset :: proc(v: ^View) {
+	delete(v.filter)
+	v.filter = ""
 	view_free_source(v)
 	view_free_detail(v)
 	delete(v.detail_key)
@@ -139,6 +145,7 @@ view_reset :: proc(v: ^View) {
 	v.list_state = {}
 	v.detail_scroll = 0
 	v.loaded = false
+	v.limit, v.exhausted = 0, false
 }
 
 view_len :: proc(v: ^View) -> int { return len(v.items) }
@@ -226,6 +233,7 @@ rebuild_rows :: proc(v: ^View, prev_key: string) {
 	delete(v.folders)
 	v.items, v.src, v.folders = nil, nil, nil
 	build_rows(v)
+	apply_filter(v)
 
 	v.list_state.selected = tui.list_snap(v.items, v.list_state.selected)
 	if prev_key != "" {
@@ -252,22 +260,22 @@ build_rows :: proc(v: ^View) {
 		for e, i in s.entries {
 			text: string
 			if e.kind == .Renamed {
-				text = fmt.aprintf("%c%c %s → %s", e.x, e.y, e.orig_path, e.path, allocator = alloc)
+				text = fmt.aprintf("%c%c %s → %s", e.x, e.y, printable(e.orig_path, alloc), printable(e.path, alloc), allocator = alloc)
 			} else {
-				text = fmt.aprintf("%c%c %s", e.x, e.y, e.path, allocator = alloc)
+				text = fmt.aprintf("%c%c %s", e.x, e.y, printable(e.path, alloc), allocator = alloc)
 			}
 			v.items[i] = {text = text, style = status_style(e)}
 		}
 	case git.Commit_List:
 		v.items = make([]tui.List_Item, len(s.commits))
 		for c, i in s.commits {
-			text := fmt.aprintf("%s %-4s %s", git.commit_short(c), age_string(now - c.time), c.subject, allocator = alloc)
+			text := fmt.aprintf("%s %-4s %s", git.commit_short(c), age_string(now - c.time), printable(c.subject, alloc), allocator = alloc)
 			v.items[i] = {text = text, style = S.commit_row if c.refs != "" else tui.STYLE_DEFAULT}
 		}
 	case git.Stash_List:
 		v.items = make([]tui.List_Item, len(s.stashes))
 		for st, i in s.stashes {
-			text := fmt.aprintf("%s %-4s %s", st.ref, age_string(now - st.time), st.message, allocator = alloc)
+			text := fmt.aprintf("%s %-4s %s", st.ref, age_string(now - st.time), printable(st.message, alloc), allocator = alloc)
 			v.items[i] = {text = text, style = tui.STYLE_DEFAULT}
 		}
 	case git.Ref_List:
@@ -295,12 +303,12 @@ build_ref_rows :: proc(v: ^View, s: git.Ref_List, alloc: runtime.Allocator) {
 	for r, i in s.refs {
 		switch {
 		case git.ref_is_remote(r):
-			v.items[i] = {text = r.name, style = S.remote}
+			v.items[i] = {text = printable(r.name, alloc), style = S.remote}
 		case strings.has_prefix(r.full, "refs/heads/"):
-			text := fmt.aprintf("%s%s%s", "* " if r.current else "  ", r.name, track_arrows(r), allocator = alloc)
+			text := fmt.aprintf("%s%s%s", "* " if r.current else "  ", printable(r.name, alloc), track_arrows(r), allocator = alloc)
 			v.items[i] = {text = text, style = S.branch_current if r.current else tui.STYLE_DEFAULT}
 		case:
-			v.items[i] = {text = r.name, style = tui.STYLE_DEFAULT}
+			v.items[i] = {text = printable(r.name, alloc), style = tui.STYLE_DEFAULT}
 		}
 	}
 }
@@ -404,7 +412,7 @@ build_status_tree :: proc(v: ^View, s: git.Status, alloc: runtime.Allocator) {
 			if p[j] != '/' { continue }
 			dir := p[:j]
 			shared := len(prev) > j && prev[j] == '/' && prev[:j] == dir
-			folded := dir in v.collapsed
+			folded := dir in v.collapsed && v.filter == "" // a filter shows every match, folded or not
 			if !shared {
 				name := dir[strings.last_index_byte(dir, '/') + 1:]
 				fi := info[dir]
@@ -433,13 +441,117 @@ build_status_tree :: proc(v: ^View, s: git.Status, alloc: runtime.Allocator) {
 		indent := indent_for(depth)
 		text: string
 		if e.kind == .Renamed {
-			text = fmt.aprintf("%c%c %s%s → %s", e.x, e.y, indent, e.orig_path, name, allocator = alloc)
+			text = fmt.aprintf("%c%c %s%s → %s", e.x, e.y, indent, printable(e.orig_path, alloc), printable(name, alloc), allocator = alloc)
 		} else {
-			text = fmt.aprintf("%c%c %s%s", e.x, e.y, indent, name, allocator = alloc)
+			text = fmt.aprintf("%c%c %s%s", e.x, e.y, indent, printable(name, alloc), allocator = alloc)
 		}
 		append(&items, tui.List_Item{text = text, style = status_style(e)})
 		append(&src, idx)
 		append(&folders, "")
 	}
 	v.items, v.src, v.folders = items[:], src[:], folders[:]
+}
+
+// COMMITS_PAGE is how many commits the Commits pane loads at first and then
+// each time you scroll near the end of what it has.
+COMMITS_PAGE :: 300
+
+// COMMITS_PREFETCH is how close to the last loaded row the selection must be
+// before the next page is requested.
+COMMITS_PREFETCH :: 20
+
+// commits_want_more says whether the next page of history should be requested:
+// the log is loaded, may have more, and the selection is near its end.
+commits_want_more :: proc(v: ^View) -> bool {
+	if !v.loaded || v.loading || v.exhausted || len(v.items) == 0 { return false }
+	if v.filter != "" { return false } // few rows are listed: that must not page the whole history in
+	return v.list_state.selected >= len(v.items) - COMMITS_PREFETCH
+}
+
+// printable makes text from the repository safe and visible. Control characters
+// would otherwise vanish from the screen (so "new\nline.txt" reads "newline.txt")
+// or, worse, be acted on by the terminal: they are shown as their Unicode
+// "control picture" instead (ESC is "␛", newline "␊", tab "␉"). Text without
+// control characters is returned as it is, without allocating.
+printable :: proc(s: string, allocator: runtime.Allocator) -> string {
+	needs := false
+	for r in s {
+		if r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) {
+			needs = true
+			break
+		}
+	}
+	if !needs { return s }
+	sb := strings.builder_make(allocator)
+	for r in s {
+		switch {
+		case r < 0x20: strings.write_rune(&sb, 0x2400 + r)
+		case r == 0x7f: strings.write_rune(&sb, 0x2421)
+		case r >= 0x80 && r <= 0x9f: strings.write_rune(&sb, 0xFFFD) // C1 controls (8-bit CSI ...)
+		case: strings.write_rune(&sb, r)
+		}
+	}
+	return strings.to_string(sb)
+}
+
+// view_set_filter lists only the rows that contain `text` (any case); "" lists all.
+view_set_filter :: proc(v: ^View, text: string) {
+	if text == v.filter { return }
+	delete(v.filter)
+	v.filter = strings.clone(text)
+	view_rebuild(v)
+}
+
+// filter_text is what a filter is matched against for source item `i`, lowercase.
+@(private = "file")
+filter_text :: proc(v: ^View, i: int) -> string {
+	text: string
+	switch &s in v.source {
+	case git.Status: text = fmt.tprintf("%s %s", s.entries[i].path, s.entries[i].orig_path)
+	case git.Commit_List: text = fmt.tprintf("%s %s %s %s", s.commits[i].hash, s.commits[i].author, s.commits[i].subject, s.commits[i].refs)
+	case git.Stash_List: text = fmt.tprintf("%s %s", s.stashes[i].ref, s.stashes[i].message)
+	case git.Ref_List: text = s.refs[i].name
+	}
+	return strings.to_lower(text, context.temp_allocator)
+}
+
+// apply_filter drops the rows that do not match v.filter after they were built.
+// In the Status tree a folder stays when something under it matches, and folders
+// containing a match are shown open (see build_status_tree).
+@(private = "file")
+apply_filter :: proc(v: ^View) {
+	needle := strings.to_lower(strings.trim_space(v.filter), context.temp_allocator)
+	if needle == "" { return }
+	n := len(v.items)
+	keep := make([]bool, n, context.temp_allocator)
+	open_dirs := make(map[string]struct{}, 16, context.temp_allocator)
+	status, is_status := v.source.(git.Status)
+	for row in 0 ..< n {
+		i := view_src(v, row)
+		if i < 0 || !strings.contains(filter_text(v, i), needle) { continue }
+		keep[row] = true
+		if is_status { // mark the folders above a match
+			path := status.entries[i].path
+			for j in 0 ..< len(path) { if path[j] == '/' { open_dirs[path[:j]] = {} } }
+		}
+	}
+	if v.folders != nil {
+		for row in 0 ..< n { if v.folders[row] != "" && v.folders[row] in open_dirs { keep[row] = true } }
+	}
+
+	items := make([dynamic]tui.List_Item, 0, n)
+	src := make([dynamic]int, 0, n)
+	folders: [dynamic]string
+	if v.folders != nil { folders = make([dynamic]string, 0, n) }
+	for row in 0 ..< n {
+		if !keep[row] { continue }
+		append(&items, v.items[row])
+		append(&src, view_src(v, row))
+		if v.folders != nil { append(&folders, v.folders[row]) }
+	}
+	delete(v.items)
+	delete(v.src)
+	delete(v.folders)
+	v.items, v.src = items[:], src[:]
+	v.folders = folders[:] if v.folders != nil || len(folders) > 0 else nil
 }

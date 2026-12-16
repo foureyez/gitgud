@@ -22,6 +22,10 @@ test_parse_event :: proc(t: ^testing.T) {
 		{"\x03", Key_Event{key = .Char, char = 'c', mods = {.Ctrl}}, 1},
 		{"\xff", nil, 1}, // invalid UTF-8 is skipped
 
+		// Focus reporting.
+		{"\x1b[I", Focus_Event{focused = true}, 3},
+		{"\x1b[O", Focus_Event{focused = false}, 3},
+
 		// Escape and Alt.
 		{"\x1b", Key_Event{key = .Escape}, 1},
 		{"\x1bx", Key_Event{key = .Char, char = 'x', mods = {.Alt}}, 2},

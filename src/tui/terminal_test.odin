@@ -44,3 +44,9 @@ test_terminal_render_output :: proc(t: ^testing.T) {
 	testing.expect_value(t, strings.count(frame, "H"), 2) // row 0 start + clearing row 1
 	testing.expect(t, strings.contains(frame, "中x"))
 }
+
+@(test)
+test_focus_reporting_is_switched_on_and_off :: proc(t: ^testing.T) {
+	testing.expect(t, strings.contains(ENTER_SEQ, "\x1b[?1004h"), "focus reporting is enabled on entry")
+	testing.expect(t, strings.contains(LEAVE_SEQ, "\x1b[?1004l"), "and disabled on exit, or the shell would receive ESC [ I")
+}

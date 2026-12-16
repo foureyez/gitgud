@@ -35,6 +35,11 @@ left_width = 38
 # How the pull key integrates remote changes.
 # ff-only: fast-forward or fail (never creates merges)   merge   rebase
 pull_strategy = ff-only
+
+# Reload the lists by themselves when the terminal window regains focus (after you
+# edited files elsewhere) and when git's own files change (commits, checkouts, fetches
+# done in another terminal). true or false. Pressing r always reloads.
+auto_refresh = true
 `
 
 DEFAULT_CONFIG_KEYS_HEAD :: `
@@ -63,6 +68,7 @@ Config :: struct {
 	theme:         int, // index into THEMES
 	colors:        Color_Mode,
 	pull_strategy: git.Pull_Strategy,
+	auto_refresh:  bool, // reload on terminal focus and when git's files change
 	keys:          [Action]string, // key.<action> overrides (owned)
 	key_set:       [Action]bool,
 	warnings:      [dynamic]string, // problems found while reading (owned); logged once the logger exists
@@ -125,6 +131,7 @@ config_load :: proc() -> Config {
 		log_max_size = 1 << 20,
 		status_tree  = true,
 		left_width   = 38,
+		auto_refresh = true,
 	}
 
 	dir := config_dir(context.temp_allocator)
@@ -184,6 +191,12 @@ config_parse :: proc(text: string, base: Config) -> Config {
 			case value == "256": cfg.colors = .Ansi256
 			case value == "16": cfg.colors = .Ansi16
 			case: append(&cfg.warnings, fmt.aprintf("colors = %s: expected auto, truecolor, 256 or 16", value))
+			}
+		} else if key == "auto_refresh" {
+			switch strings.to_lower(value, context.temp_allocator) {
+			case "true", "on", "yes", "1": cfg.auto_refresh = true
+			case "false", "off", "no", "0": cfg.auto_refresh = false
+			case: append(&cfg.warnings, fmt.aprintf("auto_refresh = %s: expected true or false", value))
 			}
 		} else if key == "pull_strategy" {
 			if s, ok := git.pull_strategy_parse(value); ok {

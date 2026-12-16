@@ -46,6 +46,11 @@ settings_flush :: proc(state: ^App_State, term: ^tui.Terminal) {
 		state.term_dirty = true
 	}
 	if state.term_dirty && term != nil { terminal_settings(term, state) }
+	if state.pending_osc52 != "" { // a clipboard write for the terminal
+		if term != nil { tui.write_raw(state.pending_osc52) }
+		delete(state.pending_osc52)
+		state.pending_osc52 = ""
+	}
 }
 
 // restyle_views rebuilds every list row and recolours every diff, because both

@@ -172,10 +172,13 @@ test_discard_only_in_the_status_pane :: proc(t: ^testing.T) {
 	testing.expect(t, action_available(&state, .Discard))
 	modal_close(&state)
 
-	// It is a command in the palette while Status is shown, and the default key is d.
-	keys, _ := keys_parse_list(KEY_INFO[.Discard].keys, context.temp_allocator)
+	// The default key is d (the contextual "delete", which means discard here).
+	keys, _ := keys_parse_list(KEY_INFO[.Delete].keys, context.temp_allocator)
 	testing.expect_value(t, len(keys), 1)
 	testing.expect(t, keys[0] == tui.Key_Event{key = .Char, char = 'd'})
+	apply_action(&state, .Delete) // ... and it asks, like the explicit command
+	testing.expect_value(t, state.modal.kind, Modal_Kind.Confirm)
+	testing.expect_value(t, state.modal.job.kind, Task_Kind.Discard)
 }
 
 @(test)

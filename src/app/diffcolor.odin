@@ -2,6 +2,7 @@ package app
 
 import "core:strings"
 
+import "../git"
 import "../tui"
 
 // colorize_diff splits diff / `git show` text into one Span per line, styled
@@ -28,6 +29,7 @@ diff_line_style :: proc(line: string, st: ^Styles) -> tui.Style {
 	     strings.has_prefix(line, "deleted file"), strings.has_prefix(line, "similarity "),
 	     strings.has_prefix(line, "rename "), strings.has_prefix(line, "old mode"), strings.has_prefix(line, "new mode"):
 		return st.diff_meta
+	case strings.has_prefix(line, git.DIFF_HEADING): return st.header // "── Staged ──" / "── Unstaged ──"
 	case strings.has_prefix(line, "@@"): return st.diff_hunk
 	case strings.has_prefix(line, "commit "): return st.commit
 	case strings.has_prefix(line, "Author:"), strings.has_prefix(line, "Date:"): return st.diff_meta

@@ -291,6 +291,7 @@ def make_demo(root):
                                               "\tif is_mutation(job.kind) {", "\t\tif state.mutating != .None { return false }", "\t\tstate.mutating = job.kind", "\t}",
                                               "\tspawn(job)", "\treturn true", "}"))
     git(work, "add", "src/tui/buffer.odin")  # staged
+    write(work, "src/tui/buffer.odin", BUFFER.replace("char:  rune,", "char:  rune,\n\t_:     u16,") + lines("", "// unstaged: documented the id table"))  # ... and edited again: staged AND unstaged
     git(work, "mv", "docs/architecture.md", "docs/ARCHITECTURE.md")  # a staged rename
     write(work, "docs/notes.md", "ideas: theme previews, per-repo config\n")  # untracked
     write(work, "docs/roadmap.md", "# Roadmap\n")  # untracked
@@ -521,13 +522,13 @@ class Context:
         self.args, self.work, self.tmp = args, work, tmp
         self.renderer = Renderer(args.size, args.font)
 
-    def session(self, theme="default", rows=32, cols=120, extra_config=""):
+    def session(self, theme="default", rows=32, cols=120, extra_config="", cwd=None):
         home = tempfile.mkdtemp(dir=self.tmp)
         cfgdir = os.path.join(home, ".config", "gitgud")
         os.makedirs(cfgdir)
         with open(os.path.join(cfgdir, "config"), "w") as f:
             f.write(f"theme = {theme}\ncolors = truecolor\n{extra_config}")
-        s = Session(self.args.binary, self.work, home, rows, cols)
+        s = Session(self.args.binary, cwd or self.work, home, rows, cols)
         s.settle(1.6)
         return s
 
@@ -544,7 +545,8 @@ def select_status_row(s, needle, tries=14):
     """Move the Status selection down until the highlighted row contains `needle`."""
     for _ in range(tries):
         for line in s.screen.display[2:16]:
-            if "▶" in line and needle in line:
+            left = line[:s.cols // 3]  # only the Status pane: the diff next to it may mention the same name
+            if "▶" in left and needle in left:
                 return True
         s.send("j", 0.15)
     return False
@@ -590,6 +592,54 @@ def scene_discard(ctx):
         s.send("j", 0.15)
     s.send("d", 0.7)
     ctx.save(s, "discard")
+    s.close()
+
+
+def scene_staged_unstaged(ctx):
+    s = ctx.session(rows=36)
+    select_status_row(s, "buffer.odin")
+    s.settle(0.6)
+    ctx.save(s, "staged-unstaged")
+    s.close()
+
+
+def scene_filter(ctx):
+    s = ctx.session(rows=36)
+    s.send("/", 0.4)
+    s.send("app", 0.7)
+    ctx.save(s, "filter")
+    s.close()
+
+
+def scene_new_branch(ctx):
+    s = ctx.session(rows=36)
+    s.send("2", 0.4)
+    s.send("n", 0.6)
+    s.send("feature/stash-commands", 0.5)
+    ctx.save(s, "new-branch")
+    s.close()
+
+
+def scene_amend(ctx):
+    s = ctx.session(rows=36)
+    s.send("A", 1.0)
+    ctx.save(s, "amend")
+    s.close()
+
+
+def scene_stash_drop(ctx):
+    s = ctx.session(rows=36)
+    s.send("4", 0.5)
+    s.send("d", 0.7)
+    ctx.save(s, "stash-drop")
+    s.close()
+
+
+def scene_not_a_repo(ctx):
+    empty = "/tmp/notes"  # a short, neutral path for the picture
+    os.makedirs(empty, exist_ok=True)
+    s = ctx.session(rows=28, cwd=empty)
+    ctx.save(s, "not-a-repo")
     s.close()
 
 
@@ -664,6 +714,12 @@ SCENES = {
     "branches": scene_branches,
     "commit-form": scene_commit_form,
     "discard": scene_discard,
+    "staged-unstaged": scene_staged_unstaged,
+    "filter": scene_filter,
+    "new-branch": scene_new_branch,
+    "amend": scene_amend,
+    "stash-drop": scene_stash_drop,
+    "not-a-repo": scene_not_a_repo,
     "zoom": scene_zoom,
     "maximized": scene_maximized,
     "help": scene_help,

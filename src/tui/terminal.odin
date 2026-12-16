@@ -32,9 +32,9 @@ raw_enabled: bool
 
 // Alternate screen, hidden cursor, mouse (press/drag/SGR) and bracketed paste.
 @(private)
-ENTER_SEQ :: "\x1b[?1049h\x1b[?25l\x1b[2J\x1b[?1000h\x1b[?1002h\x1b[?1006h\x1b[?2004h"
+ENTER_SEQ :: "\x1b[?1049h\x1b[?25l\x1b[2J\x1b[?1000h\x1b[?1002h\x1b[?1006h\x1b[?2004h\x1b[?1004h"
 @(private)
-LEAVE_SEQ :: "\x1b[0m\x1b[?2004l\x1b[?1006l\x1b[?1002l\x1b[?1000l\x1b[?25h\x1b[?1049l"
+LEAVE_SEQ :: "\x1b[0m\x1b[?1004l\x1b[?2004l\x1b[?1006l\x1b[?1002l\x1b[?1000l\x1b[?25h\x1b[?1049l"
 
 // terminal_init switches to raw mode and the alternate screen, and allocates
 // buffers sized to the window. Pair with terminal_destroy.
@@ -309,4 +309,11 @@ read_paste :: proc(t: ^Terminal) -> Event {
 		if t.input_len == 0 && strings.builder_len(t.paste) > 1 << 26 { break } // runaway guard
 	}
 	return nil
+}
+
+// write_raw sends bytes straight to the terminal, outside the frame diff. It is
+// for escape sequences that have no cell on screen (setting the clipboard with
+// OSC 52). Call it from the UI thread, between frames.
+write_raw :: proc(s: string) {
+	os.write_string(os.stdout, s)
 }

@@ -2,6 +2,7 @@ package app
 
 import "core:fmt"
 import "core:math"
+import "core:os"
 import "core:strings"
 import "core:testing"
 
@@ -244,4 +245,33 @@ test_readme_config_examples :: proc(t: ^testing.T) {
 		testing.expectf(t, strings.contains(README, fmt.tprintf("| `%s` |", setting)), "setting %s missing from the README", setting)
 	}
 	for theme in THEMES { testing.expectf(t, strings.contains(README, theme.name), "theme %s missing from the README", theme.name) }
+}
+
+// Every picture or file the README points at must exist, or GitHub shows a broken image.
+@(test)
+test_readme_references_exist :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	root :: #directory + "/../../"
+	checked := 0
+	rest := README
+	for {
+		i := strings.index(rest, "docs/screenshots/")
+		if i < 0 { break }
+		rest = rest[i:]
+		end := strings.index_any(rest, "\" )\n")
+		if end < 0 { break }
+		path := rest[:end]
+		rest = rest[end:]
+		if !strings.has_suffix(path, ".png") { continue } // the bare directory in the text
+		testing.expectf(t, os.exists(fmt.tprintf("%s%s", root, path)), "README refers to %s, which does not exist", path)
+		checked += 1
+	}
+	testing.expect(t, checked >= 20, "the README shows the screenshots")
+	// Every theme has a picture, since the gallery lists them all.
+	for theme in THEMES {
+		testing.expectf(t, os.exists(fmt.tprintf("%sdocs/screenshots/themes/%s.png", root, theme.name)), "no screenshot for theme %s", theme.name)
+	}
+	for tool in ([]string{"tools/screenshots.py", "tools/spall_summary.py"}) {
+		testing.expectf(t, os.exists(fmt.tprintf("%s%s", root, tool)), "%s is mentioned in the README but missing", tool)
+	}
 }

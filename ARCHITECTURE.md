@@ -366,6 +366,35 @@ The loop never blocks in `render` or `handle_event`; slow work (git) runs in
 `run_task` workers that post results back. The app only repaints after an
 event, so an idle app uses no CPU and writes no bytes.
 
+### Command palette and runtime settings
+
+`Ctrl+P` opens a modal (`Modal_Kind.Palette`, `app/palette.odin`): a text query over a list. The list is
+a *page*: the root page holds the settings entries and the runnable commands (`PALETTE_COMMANDS`, each with
+its current key); choosing a setting opens a page of its values (theme, colours, status view, left width,
+pull strategy, log level) or the shortcut editor. Matching shows entries whose label contains the query first
+(earlier match first), then ones that only contain its letters in order.
+
+- **Applying a setting** is `settings_apply_*` (`app/settings.odin`), saving is `config_save`
+  (`app/config_write.odin`): the palette does both, so a change is live at once and survives a restart.
+- **Previews.** On the theme and width pages moving the highlight applies the value without saving it;
+  `palette_revert` restores the value in use when the palette is closed or the page left without choosing.
+- **Theme changes are deferred.** The styles are the global `S`, which only the UI thread may write, and
+  rows and diffs carry the styles they were built with. So `settings_apply_theme` only sets `state.theme`
+  and `theme_dirty`; the main loop calls `settings_flush` between frames: it re-applies the theme
+  (`theme_apply`, `style_generation += 1`), rebuilds every list (`view_rebuild`), recolours every diff from
+  its saved text (`restyle_detail`) and pushes the new base colours / depth to the terminal. Workers never
+  read `S`: a Job carries a copy (`Job.styles`) and a detail loaded under an older `style_generation` is
+  recoloured when it is applied.
+- **The config editor** (`config_text_edit`) rewrites only the lines of the changed settings: a setting with a
+  line is changed in place (duplicates dropped), a new one is inserted below its commented default or
+  appended, `remove` deletes the line (back to the default). `config_edit_file` writes a temporary file
+  and renames it over the original. Tests point `App_State.config_path` at a temporary file.
+- **Shortcut editor.** The next key press is captured (`Capture`), spelled with `key_spec` (the inverse of
+  `key_parse`, tested to round-trip every key), and assigned by `shortcut_assign`. A key another action
+  uses is taken from it and written back for that action too, so no clash is left for the next start. `quit`
+  and `palette` can never end up without a key. After each change the keymap is rebuilt from
+  `key_override` (a mirror of the config's `key.*` values), so hints and the `?` popup follow at once.
+
 ### Concurrency rules
 
 - **Workers are joined, never detached.** `tui.run_task` keeps every worker thread in a pool

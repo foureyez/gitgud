@@ -47,6 +47,7 @@ KEY_INFO := #partial [Action]Key_Info {
 	.Pull        = {"pull", "pull into the checked-out branch", "p"},
 	.Suspend     = {"suspend", "suspend to the shell", "ctrl+z"},
 	.Help        = {"help", "show this help", "?"},
+	.Palette     = {"palette", "open the command palette (commands, settings, shortcuts)", "ctrl+p"},
 }
 
 // Hint_Group is one entry of the status-bar help: the first key of each
@@ -61,6 +62,7 @@ Hint_Group :: struct {
 HINT_GROUPS := []Hint_Group {
 	{{.Help}, "help", ""},
 	{{.Quit}, "quit", ""},
+	{{.Palette}, "palette", ""},
 	{{.Pane_1, .Pane_4}, "pane", "-"},
 	{{.Down, .Up}, "move", "/"},
 	{{.Focus_In}, "open", ""},
@@ -294,4 +296,53 @@ key_display :: proc(ke: tui.Key_Event, allocator := context.temp_allocator) -> s
 		fmt.sbprintf(&sb, "F%d", int(ke.key) - int(tui.Key.F1) + 1)
 	}
 	return strings.to_string(sb)
+}
+
+// key_spec writes a key the way the config file spells it, so that
+// key_parse(key_spec(k)) == k: "ctrl+k", "alt+enter", "pgdn", "space", "comma".
+// It is how a key pressed in the command palette is saved.
+key_spec :: proc(ke: tui.Key_Event, allocator := context.temp_allocator) -> string {
+	sb := strings.builder_make(allocator)
+	mods := ke.mods
+	if ke.key == .Back_Tab { mods -= {.Shift} } // "backtab" already means shift+tab
+	if ke.key == .Char && ke.char != ' ' && unicode.is_letter(ke.char) && unicode.is_upper(ke.char) { mods -= {.Shift} } // "G"
+	if .Ctrl in mods { strings.write_string(&sb, "ctrl+") }
+	if .Alt in mods { strings.write_string(&sb, "alt+") }
+	if .Shift in mods { strings.write_string(&sb, "shift+") }
+	switch ke.key {
+	case .Char:
+		switch ke.char {
+		case ' ': strings.write_string(&sb, "space")
+		case ',': strings.write_string(&sb, "comma")
+		case '+': strings.write_string(&sb, "plus")
+		case: strings.write_rune(&sb, ke.char)
+		}
+	case .None: strings.write_string(&sb, "none")
+	case .Enter: strings.write_string(&sb, "enter")
+	case .Escape: strings.write_string(&sb, "esc")
+	case .Tab: strings.write_string(&sb, "tab")
+	case .Back_Tab: strings.write_string(&sb, "backtab")
+	case .Backspace: strings.write_string(&sb, "backspace")
+	case .Delete: strings.write_string(&sb, "delete")
+	case .Insert: strings.write_string(&sb, "insert")
+	case .Up: strings.write_string(&sb, "up")
+	case .Down: strings.write_string(&sb, "down")
+	case .Left: strings.write_string(&sb, "left")
+	case .Right: strings.write_string(&sb, "right")
+	case .Page_Up: strings.write_string(&sb, "pgup")
+	case .Page_Down: strings.write_string(&sb, "pgdn")
+	case .Home: strings.write_string(&sb, "home")
+	case .End: strings.write_string(&sb, "end")
+	case .F1, .F2, .F3, .F4, .F5, .F6, .F7, .F8, .F9, .F10, .F11, .F12:
+		fmt.sbprintf(&sb, "f%d", int(ke.key) - int(tui.Key.F1) + 1)
+	}
+	return strings.to_string(sb)
+}
+
+// key_list_spec joins keys as a `key.<action>` value: "k, up", or "none" when empty.
+key_list_spec :: proc(keys: []tui.Key_Event, allocator := context.temp_allocator) -> string {
+	if len(keys) == 0 { return "none" }
+	parts := make([dynamic]string, context.temp_allocator)
+	for ke in keys { append(&parts, key_spec(ke, context.temp_allocator)) }
+	return strings.join(parts[:], ", ", allocator)
 }

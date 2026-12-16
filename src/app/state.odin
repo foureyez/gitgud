@@ -59,6 +59,7 @@ Action :: enum {
 	Confirm, // yes in a confirmation dialog
 	Suspend,
 	Help,
+	Palette, // open the command palette
 	Close_Popup,
 }
 
@@ -119,6 +120,7 @@ Modal_Kind :: enum {
 	Confirm, // yes runs `job`
 	Message, // shows `body` until dismissed (errors)
 	Commit, // the commit message form
+	Palette, // the command palette (palette.odin)
 }
 
 Commit_Field :: enum {
@@ -163,6 +165,17 @@ App_State :: struct {
 	modal:         Modal,
 	keymap:        Keymap,
 	pull_strategy: git.Pull_Strategy,
+	// Settings that can change while the app runs (the command palette edits them).
+	theme:         int, // index into THEMES
+	colors:        Color_Mode,
+	log_level:     log.Level, // shown in the palette; changing it applies on the next start
+	log_enabled:   bool,
+	theme_dirty:   bool, // `theme` changed: the global styles and built rows are updated by settings_flush
+	term_dirty:    bool, // the terminal's colours must be updated (settings_flush)
+	key_override:  [Action]string, // key.<action> values from the config file (owned)
+	key_has:       [Action]bool,
+	palette:       Palette,
+	config_path:   string, // "" = the user's config file; tests point it at a temporary one
 	mutating:      Task_Kind, // the repo-changing job in flight (.None when idle); only one runs at a time
 	want_suspend:  bool, // set by the Suspend action; the loop calls tui.suspend
 
@@ -184,14 +197,22 @@ app_apply_config :: proc(state: ^App_State, cfg: ^Config) {
 	state.views[.Status].tree = cfg.status_tree
 	state.pull_strategy = cfg.pull_strategy
 	state.left_width = cfg.left_width
+	state.theme, state.colors = cfg.theme, cfg.colors
+	state.log_level, state.log_enabled = cfg.log_level, cfg.log_enabled
+	for a in Action {
+		if !cfg.key_set[a] { continue }
+		state.key_override[a] = strings.clone(cfg.keys[a])
+		state.key_has[a] = true
+	}
 
 	keymap_destroy(&state.keymap)
-	state.keymap = keymap_build(cfg.keys, cfg.key_set)
+	state.keymap = keymap_build(state.key_override, state.key_has)
 	for w in cfg.warnings { log.warnf("config: %s", w) }
 	for w in state.keymap.warnings { log.warnf("config: %s", w) }
 }
 
 app_destroy :: proc(state: ^App_State) {
+	for k in state.key_override { delete(k) }
 	for &v in state.views { view_destroy(&v) }
 	modal_close(state)
 	keymap_destroy(&state.keymap)
@@ -306,6 +327,7 @@ diff_scroll_by :: proc(state: ^App_State, delta: int) {
 // ── Modal dialogs ────────────────────────────────────────────────────────────
 
 modal_close :: proc(state: ^App_State) {
+	if state.modal.kind == .Palette { palette_destroy(&state.palette) }
 	delete(state.modal.body)
 	job_free(&state.modal.job)
 	tui.text_edit_destroy(&state.modal.form.subject)
@@ -563,6 +585,7 @@ handle_event :: proc(state: ^App_State, ev: tui.Event) -> (quit: bool) {
 			form := &state.modal.form
 			tui.text_edit_insert_string(&form.subject if form.field == .Subject else &form.body, e.text)
 		}
+		if state.modal.kind == .Palette { palette_paste(state, e.text) }
 	case tui.Resize_Event:
 	}
 	return false
@@ -574,6 +597,7 @@ key_bindings :: proc(state: ^App_State) -> []Binding {
 	case state.modal.kind == .Confirm: return CONFIRM_BINDINGS
 	case state.modal.kind == .Message: return MESSAGE_BINDINGS
 	case state.modal.kind == .Commit: return nil // handled by handle_commit_key
+	case state.modal.kind == .Palette: return nil // handled by handle_palette_key
 	case state.show_help: return POPUP_BINDINGS
 	}
 	return state.keymap.bindings
@@ -583,6 +607,7 @@ key_bindings :: proc(state: ^App_State) -> []Binding {
 handle_key :: proc(state: ^App_State, ke: tui.Key_Event) -> (quit: bool) {
 	log.debugf("key %v", ke)
 	if state.modal.kind == .Commit { return handle_commit_key(state, ke) }
+	if state.modal.kind == .Palette { return handle_palette_key(state, ke) }
 	// Raw mode disables SIGINT; Ctrl+C is a normal binding.
 	action, ok := tui.binding_find(key_bindings(state), ke)
 	if !ok { return false }
@@ -609,6 +634,8 @@ apply_action :: proc(state: ^App_State, action: Action) -> (quit: bool) {
 		step_pane(state, 1)
 	case .Pane_Prev:
 		step_pane(state, -1)
+	case .Palette:
+		palette_open(state)
 	case .Zoom:
 		toggle_zoom(state)
 	case .Maximize:
@@ -1121,6 +1148,7 @@ apply_detail :: proc(state: ^App_State, res: ^Result) {
 		return
 	}
 	view_set_detail(v, d.text, d.lines)
+	if res.style_gen != style_generation { restyle_detail(v) } // the theme changed while this was loading
 	res.payload = nil
 }
 

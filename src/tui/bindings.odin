@@ -39,7 +39,9 @@ hints_render :: proc(bindings: []Binding($A), buf: ^Buffer, area: Rect, key_styl
 	for &b in bindings {
 		if b.label == "" || (prev != nil && prev.label == b.label && prev.desc == b.desc) { continue }
 		prev = &b
-		if x >= right { break }
+		// A hint is shown whole or not at all: never "P pu" cut off by the edge.
+		need := string_width(b.label) + 1 + string_width(b.desc)
+		if int(x) + need > int(right) { break }
 		x = buffer_set_string(buf, x, area.y, b.label, key_style, right - x)
 		x = buffer_set_string(buf, x, area.y, " ", desc_style, right - x)
 		x = buffer_set_string(buf, x, area.y, b.desc, desc_style, right - x)

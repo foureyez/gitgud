@@ -281,10 +281,6 @@ paint_status_bar :: proc(state: ^App_State, area: tui.Rect, buf: ^tui.Buffer) {
 	if tui.rect_is_empty(area) { return }
 	tui.buffer_fill(buf, area, ' ', S.status)
 
-	table := hint_bindings(state)
-	hints_area := tui.Rect{area.x + 1, area.y, area.width - 1 if area.width > 0 else 0, 1}
-	tui.hints_render(table, buf, hints_area, S.key, S.status)
-
 	// Right side: what the app is busy with (or else the last result), then the version.
 	version := fmt.tprintf(" %s ", version_label())
 	version_w := tui.string_width(version)
@@ -299,7 +295,14 @@ paint_status_bar :: proc(state: ^App_State, area: tui.Rect, buf: ^tui.Buffer) {
 	room := max(int(area.width) / 2 - version_w, 0)
 	msg_w := min(tui.string_width(msg), room)
 	right_w := version_w + msg_w
-	if right_w >= int(area.width) { return }
+	if right_w >= int(area.width) { right_w = 0 }
+
+	// The hints get what is left, so they are never drawn under the right-hand label.
+	table := hint_bindings(state)
+	hints_width := max(int(area.width) - 1 - right_w, 0)
+	tui.hints_render(table, buf, tui.Rect{area.x + 1, area.y, u16(hints_width), 1}, S.key, S.status)
+	if right_w == 0 { return }
+
 	right_x := area.x + area.width - u16(right_w)
 	tui.buffer_fill(buf, tui.Rect{right_x, area.y, u16(right_w), 1}, ' ', S.status)
 	if msg_w > 0 { tui.buffer_set_string_truncated(buf, right_x, area.y, msg, msg_style, u16(msg_w)) }
@@ -366,9 +369,12 @@ DETAIL_NOUNS := [View_Id]string {
 @(private = "file")
 paint_help_popup :: proc(state: ^App_State, buf: ^tui.Buffer, area: tui.Rect) {
 	rows := keymap_help_rows(&state.keymap)
-	label_w := 0
-	for row in rows { label_w = max(label_w, tui.string_width(row[0])) }
-	width := clamp(u16(label_w + 2 + 36), 30, max(area.width, 4) - 2)
+	label_w, desc_w := 0, 0
+	for row in rows {
+		label_w = max(label_w, tui.string_width(row[0]))
+		desc_w = max(desc_w, tui.string_width(row[1]))
+	}
+	width := clamp(u16(label_w + 2 + desc_w + 4), 30, max(area.width, 4) - 2) // fits the longest line when the terminal allows
 	popup := tui.rect_centered(area, width, min(u16(len(rows) + 4), max(area.height, 3) - 2))
 	tui.buffer_clear(buf, popup)
 	block := tui.Block {
@@ -403,6 +409,10 @@ paint_modal :: proc(state: ^App_State, buf: ^tui.Buffer, area: tui.Rect) {
 	m := &state.modal
 	if m.kind == .Commit {
 		paint_commit_form(state, buf, area)
+		return
+	}
+	if m.kind == .Palette {
+		paint_palette(state, buf, area)
 		return
 	}
 	width := clamp(u16(64), 24, max(area.width, 4) - 2)
@@ -444,6 +454,7 @@ COMMIT_HINTS := []Binding {
 @(private = "file")
 hint_bindings :: proc(state: ^App_State) -> []Binding {
 	if state.modal.kind == .Commit { return COMMIT_HINTS }
+	if state.modal.kind == .Palette { return PALETTE_HINTS }
 	if state.modal.kind != .None || state.show_help { return key_bindings(state) }
 	out := make([dynamic]Binding, 0, len(state.keymap.hints), context.temp_allocator)
 	for h_ in state.keymap.hints {

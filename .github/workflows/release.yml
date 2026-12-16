@@ -1,9 +1,9 @@
 # Releasing:
-#   1. git tag v0.1.0 && git push origin v0.1.0
+#   1. git tag v0.0.1-preview && git push origin v0.0.1-preview
 #      → tests + release builds on Linux, macOS and Windows
 #      → a *draft* GitHub Release with the archives and SHA256SUMS
 #   2. Publish when ready, either:
-#      - Actions → Release → "Run workflow" with tag v0.1.0, or
+#      - Actions → Release → "Run workflow" with tag v0.0.1-preview, or
 #      - click "Publish release" on the draft in the GitHub UI.
 #
 # The publish job runs in the `release` environment; add required reviewers
@@ -18,7 +18,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Tag whose draft release should be published (e.g. v0.1.0)
+        description: Tag whose draft release should be published (e.g. v0.0.1-preview)
         required: true
         type: string
 

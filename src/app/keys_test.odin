@@ -667,3 +667,39 @@ test_maximize :: proc(t: ^testing.T) {
 	testing.expect(t, state.maximized)
 	testing.expect_value(t, int(f.rects[state.focus].height), column_height)
 }
+
+@(test)
+test_key_spec_round_trips :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	// Every default binding, written out and read back, is the same key.
+	for info in KEY_INFO {
+		if info.name == "" { continue }
+		keys, ok := keys_parse_list(info.keys, context.temp_allocator)
+		testing.expect(t, ok, info.name)
+		for ke in keys {
+			spec := key_spec(ke)
+			back, ok2 := key_parse(spec)
+			testing.expectf(t, ok2 && back == ke, "%s: %v -> %q -> %v", info.name, ke, spec, back)
+		}
+	}
+	// Plus keys a user might press: modifiers, punctuation that is special in the file, function and navigation keys.
+	pressed := []tui.Key_Event{
+		{key = .Char, char = 'k', mods = {.Ctrl}}, {key = .Char, char = 'x', mods = {.Alt}}, {key = .Char, char = 'G'},
+		{key = .Char, char = ' '}, {key = .Char, char = ','}, {key = .Char, char = '+'}, {key = .Char, char = '#'},
+		{key = .Char, char = '.'}, {key = .Char, char = '?'}, {key = .Char, char = 'é'}, {key = .Char, char = ',', mods = {.Ctrl}},
+		{key = .Enter, mods = {.Alt}}, {key = .Up, mods = {.Shift}}, {key = .Left, mods = {.Ctrl}}, {key = .Page_Down},
+		{key = .Home}, {key = .End, mods = {.Ctrl}}, {key = .Delete}, {key = .Insert}, {key = .Backspace}, {key = .Tab},
+		{key = .Back_Tab, mods = {.Shift}}, {key = .F1}, {key = .F7}, {key = .F12, mods = {.Ctrl}}, {key = .Escape},
+	}
+	for ke in pressed {
+		spec := key_spec(ke)
+		back, ok := key_parse(spec)
+		testing.expectf(t, ok && back == ke, "%v -> %q -> %v", ke, spec, back)
+	}
+	testing.expect_value(t, key_spec({key = .Char, char = 'k', mods = {.Ctrl}}), "ctrl+k")
+	testing.expect_value(t, key_spec({key = .Char, char = ' '}), "space")
+	testing.expect_value(t, key_spec({key = .Back_Tab, mods = {.Shift}}), "backtab")
+	testing.expect_value(t, key_spec({key = .Char, char = 'G', mods = {.Shift}}), "G") // terminals sometimes add Shift to capitals
+	testing.expect_value(t, key_list_spec({}), "none")
+	testing.expect_value(t, key_list_spec({{key = .Char, char = 'j'}, {key = .Down}}), "j, down")
+}

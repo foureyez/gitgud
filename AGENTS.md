@@ -122,3 +122,11 @@ bash build.sh bench                                      # perf regression check
   repository must be a `is_mutation` job so it is serialized.
 - Every git call goes through `git.run`, which passes `--literal-pathspecs`. Pass file names as plain arguments (after
   `--`), and pass both paths of a rename when unstaging it.
+- Settings that can change at runtime live in three places that must agree: the config parser (`config_parse`),
+  the palette page (`palette.odin`) and `settings_apply_*`, plus the README table. A theme change must go through
+  `settings_apply_theme` (it only sets `theme_dirty`); never call `theme_apply` or write `S` from an event handler or
+  a test, because `settings_flush` is the one place that rebuilds rows and diffs with the new styles.
+- Anything the palette saves goes through `config_save`, never by writing the config file directly, so comments and
+  the user's other lines survive. Tests must set `state.config_path` to a temporary file.
+- README pictures are generated (`tools/screenshots.py`); regenerate them after a visible UI change. A test checks that
+  every picture the README links exists.

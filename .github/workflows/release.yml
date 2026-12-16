@@ -143,9 +143,15 @@ jobs:
       - name: Publish draft
         run: |
           is_draft=$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null || echo missing)
-          if [[ "$is_draft" != "true" ]]; then
-            echo "::error::No draft release for $TAG (push the tag first, or it is already published)."
+          if [[ "$is_draft" == "missing" ]]; then
+            echo "::error::No release found for $TAG (push the tag first)."
             exit 1
+          fi
+          if [[ "$is_draft" == "false" ]]; then
+            url=$(gh release view "$TAG" --json url --jq .url)
+            echo "Release $TAG is already published: $url"
+            echo "Already published: $url" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
           fi
           flags=(--draft=false)
           [[ "$TAG" == *-* ]] || flags+=(--latest)

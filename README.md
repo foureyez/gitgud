@@ -92,6 +92,15 @@ Open `.spall` files in the [Spall viewer](https://gravitymoth.com/spall/spall-we
 Add `-define:PROFILE_AUTO=true` to trace every procedure (slow, large traces — short runs only).
 See ARCHITECTURE.md → Profiling for the current baseline and bottlenecks.
 
+## Logging & config
+
+Runtime files live in `~/.config/gitgud/` (`%APPDATA%\gitgud` on Windows),
+created on first run:
+
+- `config` — `key = value` settings; `log_level = off|debug|info|warn|error`,
+  `log_max_size` (bytes) rotates the log to `gitgud.log.1..3` when exceeded
+- `gitgud.log` — log output, appended across runs (never touches the screen)
+
 ## Roadmap
 
 | Phase | Goal | Status |

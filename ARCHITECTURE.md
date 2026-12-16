@@ -173,10 +173,14 @@ rawptr` to prevent accidental misuse.
 
 ```
 src/app/
-├── app.odin         run(): terminal setup, main loop, profiler init
-├── state.odin       App_State, state_init, handle_key
-├── render.odin      Colour palette, render(state, buf), status bar
-└── mock.odin        Phase 1 mock file list + diff (replaced in Phase 2)
+├── app.odin            run(): logging + profiler init, terminal setup, main loop
+├── state.odin          App_State, state_init, handle_key
+├── render.odin         Colour palette, render(state, buf), status bar
+├── config.odin         Config struct, `key = value` parser for <config_dir>/config
+├── logging.odin        logging_init/shutdown: file logger on <config_dir>/gitgud.log
+├── paths_posix.odin    config_dir(): $XDG_CONFIG_HOME/gitgud or ~/.config/gitgud
+├── paths_windows.odin  config_dir(): %APPDATA%\gitgud
+└── mock.odin           Phase 1 mock file list + diff (replaced in Phase 2)
 ```
 
 Planned for Phase 2:

@@ -13,8 +13,10 @@ run :: proc() {
 	// Restore the terminal before printing a panic / failed assertion.
 	context.assertion_failure_proc = tui.assertion_failure_proc
 
-	logging_init()
-	defer logging_shutdown()
+	// context is scoped: assigning logger here persists for run() and its callees.
+	logger, log_ok := logging_init()
+	context.logger = logger
+	defer if log_ok { logging_shutdown(logger) }
 
 	log.info("gitgud started")
 	defer log.info("gitgud quit")

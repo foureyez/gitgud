@@ -24,6 +24,23 @@ bash build.sh bench                                      # perf regression check
 - Add `prof.scope(#procedure)` at the top of new render/hot-path procs; it compiles out
   unless `-define:PROFILE=true`. Avoid `PROFILE_AUTO` on long runs (GBs of trace).
 
+## Logging & config
+
+- Files live in the config dir: `~/.config/gitgud/` on Linux/macOS
+  (`$XDG_CONFIG_HOME/gitgud`), `%APPDATA%\gitgud` on Windows. `logging_init`
+  creates it (and a default `config`) on first run.
+- `config` is `key = value` lines; `log_level = off|debug|info|warn|error`
+  (default `info`) gates what lands in `gitgud.log` (appended across runs).
+- `log_max_size` (bytes, default 1 MiB) rotates `gitgud.log` → `gitgud.log.1`
+  at startup, shifting older backups to `.2`/`.3` (oldest dropped).
+- Library code logs with `core:log` (`log.debugf` etc.); when no logger is
+  installed — tests, bench — those calls are no-ops. Never log to
+  stdout/stderr inside the TUI: it corrupts the screen.
+- **Gotcha:** `context` is scoped per-proc — `context.logger = x` inside a
+  helper does NOT survive its return. `logging_init` therefore *returns* the
+  logger and `run()` assigns it in its own scope. Same rule for
+  `context.allocator`/`context.temp_allocator`.
+
 ## CI
 
 - `.github/workflows/ci.yml` — PRs / main: Linux only (tests, cross `odin check`, build,

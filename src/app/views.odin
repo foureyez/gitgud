@@ -278,6 +278,17 @@ build_rows :: proc(v: ^View) {
 // build_ref_rows lists branches or tags: local branches get a marker column
 // ("* " for the checked-out one) and their upstream state, remote branches are
 // shown in their own colour, tags are plain names.
+// track_arrows is how far a branch is from its upstream: " ↑1" (commits to push),
+// " ↓2" (commits to pull), " ↑1 ↓2" (both) or " gone" (the upstream was deleted).
+// Nothing for a branch that is in sync or has no upstream. Temp-allocated.
+track_arrows :: proc(r: git.Ref) -> string {
+	if r.gone { return " gone" }
+	sb := strings.builder_make(context.temp_allocator)
+	if r.ahead > 0 { fmt.sbprintf(&sb, " ↑%d", r.ahead) }
+	if r.behind > 0 { fmt.sbprintf(&sb, " ↓%d", r.behind) }
+	return strings.to_string(sb)
+}
+
 @(private = "file")
 build_ref_rows :: proc(v: ^View, s: git.Ref_List, alloc: runtime.Allocator) {
 	v.items = make([]tui.List_Item, len(s.refs))
@@ -286,7 +297,7 @@ build_ref_rows :: proc(v: ^View, s: git.Ref_List, alloc: runtime.Allocator) {
 		case git.ref_is_remote(r):
 			v.items[i] = {text = r.name, style = S.remote}
 		case strings.has_prefix(r.full, "refs/heads/"):
-			text := fmt.aprintf("%s%s %s", "* " if r.current else "  ", r.name, r.track, allocator = alloc)
+			text := fmt.aprintf("%s%s%s", "* " if r.current else "  ", r.name, track_arrows(r), allocator = alloc)
 			v.items[i] = {text = text, style = S.branch_current if r.current else tui.STYLE_DEFAULT}
 		case:
 			v.items[i] = {text = r.name, style = tui.STYLE_DEFAULT}

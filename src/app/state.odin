@@ -47,6 +47,7 @@ Action :: enum {
 	Top,
 	Bottom,
 	Refresh,
+	Discard, // Status: throw away the changes of the selected file or folder (asks first)
 	Stage_All, // Status: stage everything, or unstage everything when nothing is left unstaged
 	Stage, // stage / unstage the Status selection, from any pane
 	Checkout, // check out the selected ref of the Branches pane, from any pane
@@ -143,6 +144,7 @@ Modal :: struct {
 	title: string, // static
 	body:  string, // owned
 	job:   Job, // owned strings; spawned on Confirm
+	strict: bool, // a destructive question: only `y` confirms, Enter does not
 	form:  Commit_Form, // kind == .Commit
 }
 
@@ -290,6 +292,7 @@ set_focus :: proc(state: ^App_State, panel: Panel) {
 action_available :: proc(state: ^App_State, a: Action) -> bool {
 	#partial switch a {
 	case .Fold, .Unfold: return state.views[.Status].tree // acts on the Status tree, whichever pane has focus
+	case .Discard: return context_pane(state) == .Status // destructive: only when the Status list is what you are looking at
 	case .Activate: return context_pane(state) == .Status || state.focus == .Branches // "the selection here"
 	case .Focus_In: return state.focus != .Detail
 	case .Focus_Out: return state.focus == .Detail || state.focus == .Commits || state.maximized
@@ -341,9 +344,9 @@ modal_message :: proc(state: ^App_State, title, body: string) {
 	state.modal = Modal{kind = .Message, title = title, body = strings.clone(body)}
 }
 
-modal_confirm :: proc(state: ^App_State, title, body: string, job: Job) {
+modal_confirm :: proc(state: ^App_State, title, body: string, job: Job, strict := false) {
 	modal_close(state)
-	state.modal = Modal{kind = .Confirm, title = title, body = strings.clone(body), job = job_clone(job)}
+	state.modal = Modal{kind = .Confirm, title = title, body = strings.clone(body), job = job_clone(job), strict = strict}
 }
 
 // ── Task orchestration ───────────────────────────────────────────────────────
@@ -352,7 +355,7 @@ modal_confirm :: proc(state: ^App_State, title, body: string, job: Job) {
 // tree, remotes). Loads only read, so they may overlap with anything.
 is_mutation :: proc(k: Task_Kind) -> bool {
 	switch k {
-	case .Stage, .Checkout, .Commit, .Push, .Pull: return true
+	case .Stage, .Checkout, .Commit, .Push, .Pull, .Discard: return true
 	case .None, .Root, .List, .Detail: return false
 	}
 	return false
@@ -369,6 +372,7 @@ MUTATION_ING := [Task_Kind]string {
 	.Commit   = "committing",
 	.Push     = "pushing",
 	.Pull     = "pulling",
+	.Discard  = "discarding",
 }
 
 // run_job starts a background job and records it as running activity, so the
@@ -608,6 +612,8 @@ handle_key :: proc(state: ^App_State, ke: tui.Key_Event) -> (quit: bool) {
 	log.debugf("key %v", ke)
 	if state.modal.kind == .Commit { return handle_commit_key(state, ke) }
 	if state.modal.kind == .Palette { return handle_palette_key(state, ke) }
+	// Enter must not confirm a destructive question: it is too easy to press by habit.
+	if state.modal.kind == .Confirm && state.modal.strict && ke.key == .Enter { return false }
 	// Raw mode disables SIGINT; Ctrl+C is a normal binding.
 	action, ok := tui.binding_find(key_bindings(state), ke)
 	if !ok { return false }
@@ -664,6 +670,8 @@ apply_action :: proc(state: ^App_State, action: Action) -> (quit: bool) {
 		refresh(state)
 	case .Stage:
 		stage_selected(state)
+	case .Discard:
+		discard_selected(state)
 	case .Checkout:
 		checkout_selected(state)
 	case .Activate:
@@ -1080,6 +1088,13 @@ handle_custom :: proc(state: ^App_State, ce: tui.Custom_Event) {
 		modal_close(state)
 		state_set_status(state, "Committed %s", res.text)
 		reload_all(state)
+	case .Discard:
+		if res.err != "" {
+			modal_message(state, " Discard failed ", res.err)
+		} else {
+			state_set_status(state, "%s", res.text)
+		}
+		reload_all(state) // even after a failure: part of it may have been done
 	case .Push, .Pull:
 		if res.err != "" {
 			modal_message(state, " Push failed " if res.kind == .Push else " Pull failed ", res.err)

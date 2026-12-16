@@ -85,6 +85,7 @@ PALETTE_COMMANDS := [?]Palette_Command {
 	{.Commit, "Git: Commit staged changes…"},
 	{.Stage, "Git: Stage / unstage the selected change"},
 	{.Stage_All, "Git: Stage / unstage all changes"},
+	{.Discard, "Git: Discard changes to the selected file or folder…"},
 	{.Checkout, "Git: Check out the selected branch or tag"},
 	{.Push, "Git: Push the current branch"},
 	{.Pull, "Git: Pull into the current branch"},

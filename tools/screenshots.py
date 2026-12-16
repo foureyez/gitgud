@@ -9,7 +9,7 @@ Nothing is mocked: every image is what the app really draws.
     bash build.sh release
     /tmp/shotenv/bin/python tools/screenshots.py                 # everything
     /tmp/shotenv/bin/python tools/screenshots.py --only overview,palette
-    /tmp/shotenv/bin/python tools/screenshots.py --themes nord,dracula
+    /tmp/shotenv/bin/python tools/screenshots.py --only none --themes nord,dracula
 
 The pictures are written to docs/screenshots/. The renderer needs a monospace font
 with box-drawing characters; it uses Menlo (macOS) and falls back to DejaVu Sans Mono
@@ -261,6 +261,20 @@ def make_demo(root):
     git(work, "push", "-q", "-u", "origin", "main", "feature/command-palette", "release/0.0.1", "--tags")
     git(work, "branch", "-q", "-D", "release/0.0.1")
     git(work, "fetch", "-q", "origin")
+
+    # Someone else pushes to main, and we commit locally on main and on the feature branch:
+    # main ends up one commit ahead and one behind, the feature branch one ahead.
+    other = os.path.join(root, "other")
+    git(root, "clone", "-q", remote, other)
+    write(other, "CHANGELOG.md", lines("# Changelog", "", "## 0.0.1-preview", "- first preview"))
+    git(other, "add", "-A")
+    git(other, "commit", "-q", "-m", "Update the changelog", when=now - 1 * h)
+    git(other, "push", "-q", "origin", "main")
+    git(work, "fetch", "-q", "origin")
+    commit("Show the palette key in the hint bar", 0.5, {"src/app/keys.odin": lines("package app", "", "HINT_GROUPS := []Hint_Group {", "\t{{.Quit}, \"quit\", \"\"},", "\t{{.Palette}, \"palette\", \"\"},", "}")})
+    git(work, "checkout", "-q", "feature/command-palette")
+    commit("Polish the palette footer", 0.3, {"src/app/palette.odin": lines("package app", "", "Palette :: struct {", "\tquery:  tui.Text_Edit,", "\tpage:   Palette_Page,", "\tnotice: string,", "}")})
+    git(work, "checkout", "-q", "main")
 
     # Two stashes.
     write(work, "docs/notes.md", "scratch\n")
@@ -546,9 +560,12 @@ def scene_overview(ctx, theme="default", name=None):
 
 def scene_branches(ctx):
     s = ctx.session(rows=36)
-    s.send("2")  # Branches pane
-    s.send("]")  # Remote tab
-    s.send("j")
+    s.send("2")  # Branches pane, Local tab: ↑ / ↓ show how far each branch is from its upstream
+    for _ in range(4):
+        if any("▶" in line and "feature" in line for line in s.screen.display[2:30]):
+            break
+        s.send("k", 0.2)
+    s.settle(0.5)
     ctx.save(s, "branches")
     s.close()
 
@@ -562,6 +579,17 @@ def scene_commit_form(ctx):
     s.send("\x1b\r", 0.2)
     s.send("A second keypress now reports \"Busy\" instead of racing.", 0.6)
     ctx.save(s, "commit-form")
+    s.close()
+
+
+def scene_discard(ctx):
+    s = ctx.session(rows=36)
+    for _ in range(14):  # select the src/ folder row
+        if any("▶" in line and "src/" in line for line in s.screen.display[2:16]):
+            break
+        s.send("j", 0.15)
+    s.send("d", 0.7)
+    ctx.save(s, "discard")
     s.close()
 
 
@@ -635,6 +663,7 @@ SCENES = {
     "overview": scene_overview,
     "branches": scene_branches,
     "commit-form": scene_commit_form,
+    "discard": scene_discard,
     "zoom": scene_zoom,
     "maximized": scene_maximized,
     "help": scene_help,
@@ -649,7 +678,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--binary", default=os.path.join(ROOT, "build", "gitgud"))
     ap.add_argument("--out", default=os.path.join(ROOT, "docs", "screenshots"))
-    ap.add_argument("--only", help="comma-separated scene names (default: all); one of: " + ", ".join(SCENES))
+    ap.add_argument("--only", help="comma-separated scene names (default: all, or 'none' for only the themes); one of: " + ", ".join(SCENES))
     ap.add_argument("--themes", help="comma-separated theme names, or 'all' (default: all unless --only is given)")
     ap.add_argument("--size", type=int, default=15, help="font size in pixels")
     ap.add_argument("--font", help="monospace font file to use instead of the default")
@@ -664,7 +693,7 @@ def main():
         work = make_demo(tmp)
         ctx = Context(args, work, tmp)
 
-        scenes = args.only.split(",") if args.only else list(SCENES)
+        scenes = [] if args.only == "none" else (args.only.split(",") if args.only else list(SCENES))
         for name in scenes:
             if name not in SCENES:
                 sys.exit(f"unknown scene {name!r}; choose from: {', '.join(SCENES)}")

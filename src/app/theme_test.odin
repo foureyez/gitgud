@@ -48,6 +48,8 @@ test_theme_find :: proc(t: ^testing.T) {
 		{"tokyo night", "tokyo-night"},
 		{"catppuccin", "catppuccin-mocha"}, // short aliases
 		{"gruvbox", "gruvbox-dark"},
+		{"gruvbox-hard", "gruvbox-dark-hard"},
+		{"Gruvbox_Light_Hard", "gruvbox-light-hard"},
 		{"solarized", "solarized-dark"},
 		{"tokyonight", "tokyo-night"},
 		{"onedark", "one-dark"},

@@ -83,6 +83,8 @@ test_stash_and_refs_parse :: proc(t: ^testing.T) {
 	testing.expect_value(t, len(rl.refs), 2) // origin/HEAD alias dropped
 	testing.expect(t, rl.refs[0].current && !rl.refs[1].current)
 	testing.expect_value(t, rl.refs[0].track, "[ahead 1]")
+	testing.expect_value(t, rl.refs[0].ahead, 1)
+	testing.expect_value(t, rl.refs[0].behind, 0)
 	testing.expect_value(t, rl.refs[0].upstream, "origin/main")
 	testing.expect_value(t, rl.refs[1].name, "feat/x")
 	testing.expect_value(t, rl.refs[1].subject, "subj two")
@@ -507,5 +509,215 @@ test_rename_stage_unstage :: proc(t: ^testing.T) {
 	// ... and both can be staged again as a rename.
 	testing.expect_value(t, stage_paths({"new.txt", "old.txt"}, false, dir), "")
 	testing.expect_value(t, short(dir), "R  old.txt -> new.txt")
+	free_all(context.temp_allocator)
+}
+
+@(test)
+test_track_parse :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	for c in ([]struct {
+			text:           string,
+			ahead, behind: int,
+			gone:           bool,
+		}{
+			{"", 0, 0, false},
+			{"[ahead 1]", 1, 0, false},
+			{"[behind 2]", 0, 2, false},
+			{"[ahead 3, behind 12]", 3, 12, false},
+			{"[gone]", 0, 0, true},
+		}) {
+		a, b, g := track_parse(c.text)
+		testing.expectf(t, a == c.ahead && b == c.behind && g == c.gone, "%q -> %d %d %v", c.text, a, b, g)
+	}
+}
+
+@(test)
+test_discard_plan :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	raw := strings.concatenate({
+		"1 .M N... 100644 100644 100644 a b src/mod.odin\x00",
+		"1 M. N... 100644 100644 100644 a b src/staged.odin\x00",
+		"1 .D N... 100644 100644 000000 a b src/gone.odin\x00",
+		"1 A. N... 000000 100644 100644 a b src/new.odin\x00",
+		"1 AM N... 000000 100644 100644 a b src/new_edited.odin\x00",
+		"2 R. N... 100644 100644 100644 a b R100 src/renamed.odin\x00src/was.odin\x00",
+		"2 C. N... 100644 100644 100644 a b C100 src/copy.odin\x00src/source.odin\x00",
+		"u UU N... 100644 100644 100644 100644 a b c src/conflict.odin\x00",
+		"? notes.txt\x00",
+	}, context.temp_allocator)
+	st := status_parse(strings.clone(raw))
+	defer status_free(&st)
+	testing.expect_value(t, len(st.entries), 9)
+
+	plan := discard_plan(st.entries)
+	defer discard_plan_free(&plan)
+	testing.expect(t, slice.equal(plan.restore, []string{"src/mod.odin", "src/staged.odin", "src/gone.odin", "src/was.odin"}), fmt.tprintf("%v", plan.restore))
+	testing.expect(t, slice.equal(plan.remove, []string{"src/new.odin", "src/new_edited.odin", "src/renamed.odin", "src/copy.odin"}), fmt.tprintf("%v", plan.remove))
+	testing.expect(t, slice.equal(plan.clean, []string{"notes.txt"}))
+	testing.expect_value(t, plan.skipped, 1)
+	testing.expect_value(t, discard_plan_len(plan), 9) // paths: the rename is two (new name removed, old restored); the conflict is not included
+	// A copy leaves its source alone: the source must not be restored.
+	testing.expect(t, !slice.contains(plan.restore, "src/source.odin"))
+}
+
+@(private = "file")
+discard_repo :: proc(dir: string) -> bool {
+	write :: proc(dir, name, text: string) {
+		full := fmt.tprintf("%s/%s", dir, name)
+		if i := strings.last_index_byte(name, '/'); i >= 0 { _ = os.make_directory_all(fmt.tprintf("%s/%s", dir, name[:i])) }
+		_ = os.write_entire_file_from_string(full, text)
+	}
+	ok := sh(dir, "init", "-q", "-b", "main") && sh(dir, "config", "user.email", "t@example.com") &&
+		sh(dir, "config", "user.name", "Test") && sh(dir, "config", "commit.gpgsign", "false")
+	for name in ([]string{"a.txt", "dir/b.txt", "dir/c.txt", "d.txt", "g*.txt", "gx.txt"}) { write(dir, name, "original\n") }
+	write(dir, "old.txt", "a rename needs enough content\nfor git to detect it as one\n")
+	ok = ok && sh(dir, "add", ".") && sh(dir, "commit", "-qm", "init")
+
+	write(dir, "a.txt", "changed\n") // modified, unstaged
+	write(dir, "dir/b.txt", "staged edit\n") // modified, staged ...
+	ok = ok && sh(dir, "add", "dir/b.txt")
+	write(dir, "dir/b.txt", "and edited again\n") // ... and modified again
+	_ = os.remove(fmt.tprintf("%s/dir/c.txt", dir)) // deleted, unstaged
+	ok = ok && sh(dir, "rm", "-q", "d.txt") // deleted, staged
+	ok = ok && sh(dir, "mv", "old.txt", "renamed.txt") // staged rename
+	write(dir, "dir/new.txt", "brand new\n") // added
+	ok = ok && sh(dir, "add", "dir/new.txt")
+	write(dir, "dir/untracked.txt", "untracked\n")
+	write(dir, "fresh/deep/x.txt", "untracked dir\n")
+	write(dir, "g*.txt", "glob edit\n") // a file whose name is a pattern ...
+	write(dir, "gx.txt", "neighbour edit\n") // ... and a neighbour it would match
+	return ok
+}
+
+@(private = "file")
+read_file :: proc(dir, name: string) -> string {
+	data, err := os.read_entire_file(fmt.tprintf("%s/%s", dir, name), context.temp_allocator)
+	return string(data) if err == nil else "<missing>"
+}
+
+@(private = "file")
+entries_where :: proc(dir: string, keep: proc(e: Entry) -> bool) -> (out: []Entry, st: Status) {
+	s, _ := status_load(dir)
+	list := make([dynamic]Entry, context.temp_allocator)
+	for e in s.entries { if keep(e) { append(&list, e) } }
+	return list[:], s
+}
+
+@(test)
+test_discard_everything :: proc(t: ^testing.T) {
+	probe := run({"--version"})
+	defer run_result_free(&probe)
+	if !probe.ok { return }
+	dir, derr := os.make_directory_temp("", "gitgud-discard-*", context.allocator)
+	if derr != nil { return }
+	defer {
+		os.remove_all(dir)
+		delete(dir)
+	}
+	testing.expect(t, discard_repo(dir))
+
+	all, st := entries_where(dir, proc(e: Entry) -> bool { return true })
+	defer status_free(&st)
+	testing.expect_value(t, len(all), 10)
+	plan := discard_plan(all)
+	defer discard_plan_free(&plan)
+	testing.expect_value(t, discard_apply(plan, dir), "")
+
+	// The repository is exactly as committed again: nothing left to report ...
+	after, err := status_load(dir)
+	defer status_free(&after)
+	testing.expect_value(t, err, "")
+	testing.expect_value(t, len(after.entries), 0)
+	// ... every file has its committed content, deleted ones are back, new ones are gone.
+	testing.expect_value(t, read_file(dir, "a.txt"), "original\n")
+	testing.expect_value(t, read_file(dir, "dir/b.txt"), "original\n") // staged and unstaged edits both gone
+	testing.expect_value(t, read_file(dir, "dir/c.txt"), "original\n")
+	testing.expect_value(t, read_file(dir, "d.txt"), "original\n")
+	testing.expect_value(t, read_file(dir, "g*.txt"), "original\n")
+	testing.expect_value(t, read_file(dir, "gx.txt"), "original\n")
+	testing.expect(t, strings.has_prefix(read_file(dir, "old.txt"), "a rename needs"), "the rename is undone")
+	testing.expect_value(t, read_file(dir, "renamed.txt"), "<missing>")
+	testing.expect_value(t, read_file(dir, "dir/new.txt"), "<missing>")
+	testing.expect_value(t, read_file(dir, "dir/untracked.txt"), "<missing>")
+	testing.expect_value(t, read_file(dir, "fresh/deep/x.txt"), "<missing>")
+	testing.expect(t, !os.exists(fmt.tprintf("%s/fresh", dir)), "an untracked directory is removed with its files")
+	free_all(context.temp_allocator)
+}
+
+@(test)
+test_discard_only_what_was_selected :: proc(t: ^testing.T) {
+	probe := run({"--version"})
+	defer run_result_free(&probe)
+	if !probe.ok { return }
+	dir, derr := os.make_directory_temp("", "gitgud-discard-*", context.allocator)
+	if derr != nil { return }
+	defer {
+		os.remove_all(dir)
+		delete(dir)
+	}
+	testing.expect(t, discard_repo(dir))
+
+	// A folder: everything under dir/ goes, the rest is untouched.
+	in_dir, st := entries_where(dir, proc(e: Entry) -> bool { return strings.has_prefix(e.path, "dir/") })
+	plan := discard_plan(in_dir)
+	testing.expect_value(t, discard_plan_len(plan), 4) // b.txt, c.txt, new.txt, untracked.txt
+	testing.expect_value(t, discard_apply(plan, dir), "")
+	discard_plan_free(&plan)
+	status_free(&st)
+	testing.expect_value(t, read_file(dir, "dir/b.txt"), "original\n")
+	testing.expect_value(t, read_file(dir, "dir/c.txt"), "original\n")
+	testing.expect_value(t, read_file(dir, "dir/new.txt"), "<missing>")
+	testing.expect_value(t, read_file(dir, "dir/untracked.txt"), "<missing>")
+	testing.expect_value(t, read_file(dir, "a.txt"), "changed\n") // outside the folder: kept
+	testing.expect_value(t, read_file(dir, "fresh/deep/x.txt"), "untracked dir\n")
+	testing.expect_value(t, read_file(dir, "renamed.txt") == "<missing>", false)
+
+	// One file with glob characters in its name: its look-alike neighbour must survive.
+	one, st2 := entries_where(dir, proc(e: Entry) -> bool { return e.path == "g*.txt" })
+	plan2 := discard_plan(one)
+	testing.expect_value(t, discard_plan_len(plan2), 1)
+	testing.expect_value(t, discard_apply(plan2, dir), "")
+	discard_plan_free(&plan2)
+	status_free(&st2)
+	testing.expect_value(t, read_file(dir, "g*.txt"), "original\n")
+	testing.expect_value(t, read_file(dir, "gx.txt"), "neighbour edit\n")
+
+	// An untracked file only: deleted, tracked edits next to it stay.
+	loose, st3 := entries_where(dir, proc(e: Entry) -> bool { return e.path == "fresh/deep/x.txt" })
+	plan3 := discard_plan(loose)
+	testing.expect_value(t, discard_apply(plan3, dir), "")
+	discard_plan_free(&plan3)
+	status_free(&st3)
+	testing.expect(t, !os.exists(fmt.tprintf("%s/fresh/deep/x.txt", dir)))
+	testing.expect_value(t, read_file(dir, "a.txt"), "changed\n")
+	free_all(context.temp_allocator)
+}
+
+@(test)
+test_discard_before_the_first_commit :: proc(t: ^testing.T) {
+	probe := run({"--version"})
+	defer run_result_free(&probe)
+	if !probe.ok { return }
+	dir, derr := os.make_directory_temp("", "gitgud-discard-*", context.allocator)
+	if derr != nil { return }
+	defer {
+		os.remove_all(dir)
+		delete(dir)
+	}
+	testing.expect(t, sh(dir, "init", "-q", "-b", "main"))
+	_ = os.write_entire_file_from_string(fmt.tprintf("%s/staged.txt", dir), "x\n")
+	_ = os.write_entire_file_from_string(fmt.tprintf("%s/loose.txt", dir), "y\n")
+	testing.expect(t, sh(dir, "add", "staged.txt"))
+
+	all, st := entries_where(dir, proc(e: Entry) -> bool { return true })
+	defer status_free(&st)
+	plan := discard_plan(all)
+	defer discard_plan_free(&plan)
+	testing.expect_value(t, len(plan.restore), 0) // there is no HEAD to restore from
+	testing.expect_value(t, discard_apply(plan, dir), "")
+	after, _ := status_load(dir)
+	defer status_free(&after)
+	testing.expect_value(t, len(after.entries), 0)
+	testing.expect(t, !os.exists(fmt.tprintf("%s/staged.txt", dir)) && !os.exists(fmt.tprintf("%s/loose.txt", dir)))
 	free_all(context.temp_allocator)
 }

@@ -88,11 +88,24 @@ test_branch_tabs :: proc(t: ^testing.T) {
 		"refs/heads/dev\x1fdev\x1fb\x1f \x1f\x1f\x1f1\x1fs\n",
 	)))
 	testing.expect_value(t, len(local.items), 2) // no headings or rules any more
-	testing.expect_value(t, local.items[0].text, "* main [ahead 1]")
-	testing.expect_value(t, local.items[1].text, "  dev ")
+	testing.expect_value(t, local.items[0].text, "* main ↑1")
+	testing.expect_value(t, local.items[1].text, "  dev") // no upstream: nothing after the name
 	testing.expect_value(t, local.items[0].style, S.branch_current)
 	testing.expect_value(t, local.items[0].kind, tui.Item_Kind.Normal)
 	testing.expect_value(t, view_key(&local, 1), "refs/heads/dev")
+
+	// Every state of a branch against its upstream, shown with arrows like the title bar.
+	sync: View
+	defer view_destroy(&sync)
+	view_set_source(&sync, git.refs_parse(strings.clone(
+		"refs/heads/a\x1fa\x1f1\x1f \x1forigin/a\x1f[ahead 2]\x1f5\x1fs\n" +
+		"refs/heads/b\x1fb\x1f2\x1f \x1forigin/b\x1f[behind 3]\x1f4\x1fs\n" +
+		"refs/heads/c\x1fc\x1f3\x1f \x1forigin/c\x1f[ahead 1, behind 12]\x1f3\x1fs\n" +
+		"refs/heads/d\x1fd\x1f4\x1f \x1forigin/d\x1f[gone]\x1f2\x1fs\n" +
+		"refs/heads/e\x1fe\x1f5\x1f \x1forigin/e\x1f\x1f1\x1fs\n",
+	)))
+	want := []string{"  a ↑2", "  b ↓3", "  c ↑1 ↓12", "  d gone", "  e"}
+	for w, i in want { testing.expect_value(t, sync.items[i].text, w) }
 
 	// Remote tab: plain names in the remote colour.
 	remote: View

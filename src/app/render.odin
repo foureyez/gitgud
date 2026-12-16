@@ -328,6 +328,7 @@ activity_label :: proc(state: ^App_State) -> string {
 	case .Commit: text = "Committing"
 	case .Push: text = "Pushing"
 	case .Pull: text = "Pulling"
+	case .Discard: text = "Discarding changes"
 	}
 	if len(state.activity) > 1 { return fmt.tprintf("⟳ %s… +%d", text, len(state.activity) - 1) }
 	return fmt.tprintf("⟳ %s…", text)
@@ -338,7 +339,7 @@ activity_label :: proc(state: ^App_State) -> string {
 activity_priority :: proc(k: Task_Kind) -> int {
 	switch k {
 	case .Commit, .Push, .Pull: return 4
-	case .Checkout, .Stage: return 3
+	case .Checkout, .Stage, .Discard: return 3
 	case .List: return 2
 	case .Detail: return 1
 	case .None, .Root: return 0
@@ -435,12 +436,18 @@ paint_modal :: proc(state: ^App_State, buf: ^tui.Buffer, area: tui.Rect) {
 	if inner.height < 2 { return }
 	body := tui.Rect{inner.x + 1, inner.y, max(inner.width, 2) - 2, inner.height - 1}
 	tui.paragraph_render(tui.Paragraph{lines = lines.lines}, buf, body)
-	hint := "y/Enter yes   n/Esc no" if m.kind == .Confirm else "Enter ok"
+	hint := "Enter ok"
+	if m.kind == .Confirm { hint = "y yes   n/Esc no" if m.strict else "y/Enter yes   n/Esc no" }
 	tui.buffer_set_string(buf, inner.x + 1, tui.rect_bottom(inner) - 1, hint, S.key, inner.width)
 }
 
 // COMMIT_HINTS are shown in the status bar while the commit form is open.
 @(private = "file")
+STRICT_CONFIRM_HINTS := []Binding {
+	{label = "y", desc = "yes, discard"},
+	{label = "n/Esc", desc = "no"},
+}
+
 COMMIT_HINTS := []Binding {
 	{label = "Enter", desc = "commit"},
 	{label = "Alt+Enter", desc = "newline"},
@@ -455,6 +462,7 @@ COMMIT_HINTS := []Binding {
 hint_bindings :: proc(state: ^App_State) -> []Binding {
 	if state.modal.kind == .Commit { return COMMIT_HINTS }
 	if state.modal.kind == .Palette { return PALETTE_HINTS }
+	if state.modal.kind == .Confirm && state.modal.strict { return STRICT_CONFIRM_HINTS }
 	if state.modal.kind != .None || state.show_help { return key_bindings(state) }
 	out := make([dynamic]Binding, 0, len(state.keymap.hints), context.temp_allocator)
 	for h_ in state.keymap.hints {

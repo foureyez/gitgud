@@ -17,6 +17,7 @@ Task_Kind :: enum int {
 	Commit, // commit the staged changes
 	Push, // push the checked-out branch
 	Pull, // pull the checked-out branch
+	Discard, // throw away the changes of some files (restore, remove, delete untracked)
 }
 
 // Checkout_Mode selects how a Checkout job moves HEAD.
@@ -44,6 +45,7 @@ Job :: struct {
 	subject:   string, // Commit
 	body:      string, // Commit: optional description
 	strategy:  git.Pull_Strategy, // Pull
+	plan:      git.Discard_Plan, // Discard: what to do to which paths (owned strings)
 	styles:    Styles, // a copy of the active styles: workers never read the global S
 	style_gen: int, // style_generation when the job was created
 }
@@ -83,6 +85,7 @@ job_clone :: proc(job: Job) -> Job {
 	j.dir = strings.clone(job.dir)
 	j.key = strings.clone(job.key)
 	j.path = strings.clone(job.path)
+	j.plan = {clone_strings(job.plan.restore), clone_strings(job.plan.remove), clone_strings(job.plan.clean), job.plan.skipped}
 	if len(job.extra_paths) > 0 {
 		j.extra_paths = make([]string, len(job.extra_paths))
 		for p, i in job.extra_paths { j.extra_paths[i] = strings.clone(p) }
@@ -94,10 +97,27 @@ job_clone :: proc(job: Job) -> Job {
 	return j
 }
 
+@(private = "file")
+clone_strings :: proc(list: []string) -> []string {
+	if len(list) == 0 { return nil }
+	out := make([]string, len(list))
+	for s, i in list { out[i] = strings.clone(s) }
+	return out
+}
+
+@(private = "file")
+free_strings :: proc(list: []string) {
+	for s in list { delete(s) }
+	delete(list)
+}
+
 job_free :: proc(j: ^Job) {
 	delete(j.dir)
 	delete(j.key)
 	delete(j.path)
+	free_strings(j.plan.restore)
+	free_strings(j.plan.remove)
+	free_strings(j.plan.clean)
 	for p in j.extra_paths { delete(p) }
 	delete(j.extra_paths)
 	delete(j.orig_path)
@@ -151,6 +171,9 @@ job_worker :: proc(data: rawptr) -> rawptr {
 		append(&paths, j.path)
 		append(&paths, ..j.extra_paths)
 		res.err = git.stage_paths(paths[:], j.unstage, j.dir)
+	case .Discard:
+		res.err = git.discard_apply(j.plan, j.dir)
+		if res.err == "" { n := git.discard_plan_len(j.plan); res.text = fmt.aprintf("Discarded changes to %d %s", n, "file" if n == 1 else "files") }
 	case .Checkout:
 		switch j.mode {
 		case .Switch:

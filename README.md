@@ -42,7 +42,7 @@ shortcuts) without leaving gitgud. Changes apply immediately and are saved to yo
 
 ### Themes
 
-20 built-in themes, chosen with `theme = <name>` or from the palette. A few of them:
+22 built-in themes, chosen with `theme = <name>` or from the palette. A few of them:
 
 <table>
 <tr><td align="center"><a href="docs/screenshots/themes/catppuccin-mocha.png"><img src="docs/screenshots/themes/catppuccin-mocha.png" width="330" alt="gitgud with the catppuccin-mocha theme"></a><br><sub><code>catppuccin-mocha</code></sub></td><td align="center"><a href="docs/screenshots/themes/dracula.png"><img src="docs/screenshots/themes/dracula.png" width="330" alt="gitgud with the dracula theme"></a><br><sub><code>dracula</code></sub></td><td align="center"><a href="docs/screenshots/themes/gruvbox-dark.png"><img src="docs/screenshots/themes/gruvbox-dark.png" width="330" alt="gitgud with the gruvbox-dark theme"></a><br><sub><code>gruvbox-dark</code></sub></td></tr>
@@ -50,14 +50,15 @@ shortcuts) without leaving gitgud. Changes apply immediately and are saved to yo
 </table>
 
 <details>
-<summary>All 20 themes</summary>
+<summary>All 22 themes</summary>
 
 <table>
 <tr><td align="center"><a href="docs/screenshots/themes/default.png"><img src="docs/screenshots/themes/default.png" width="240" alt="gitgud with the default theme"></a><br><sub><code>default</code></sub></td><td align="center"><a href="docs/screenshots/themes/catppuccin-mocha.png"><img src="docs/screenshots/themes/catppuccin-mocha.png" width="240" alt="gitgud with the catppuccin-mocha theme"></a><br><sub><code>catppuccin-mocha</code></sub></td><td align="center"><a href="docs/screenshots/themes/catppuccin-macchiato.png"><img src="docs/screenshots/themes/catppuccin-macchiato.png" width="240" alt="gitgud with the catppuccin-macchiato theme"></a><br><sub><code>catppuccin-macchiato</code></sub></td><td align="center"><a href="docs/screenshots/themes/catppuccin-frappe.png"><img src="docs/screenshots/themes/catppuccin-frappe.png" width="240" alt="gitgud with the catppuccin-frappe theme"></a><br><sub><code>catppuccin-frappe</code></sub></td></tr>
 <tr><td align="center"><a href="docs/screenshots/themes/catppuccin-latte.png"><img src="docs/screenshots/themes/catppuccin-latte.png" width="240" alt="gitgud with the catppuccin-latte theme"></a><br><sub><code>catppuccin-latte</code></sub></td><td align="center"><a href="docs/screenshots/themes/dracula.png"><img src="docs/screenshots/themes/dracula.png" width="240" alt="gitgud with the dracula theme"></a><br><sub><code>dracula</code></sub></td><td align="center"><a href="docs/screenshots/themes/nord.png"><img src="docs/screenshots/themes/nord.png" width="240" alt="gitgud with the nord theme"></a><br><sub><code>nord</code></sub></td><td align="center"><a href="docs/screenshots/themes/gruvbox-dark.png"><img src="docs/screenshots/themes/gruvbox-dark.png" width="240" alt="gitgud with the gruvbox-dark theme"></a><br><sub><code>gruvbox-dark</code></sub></td></tr>
-<tr><td align="center"><a href="docs/screenshots/themes/gruvbox-light.png"><img src="docs/screenshots/themes/gruvbox-light.png" width="240" alt="gitgud with the gruvbox-light theme"></a><br><sub><code>gruvbox-light</code></sub></td><td align="center"><a href="docs/screenshots/themes/tokyo-night.png"><img src="docs/screenshots/themes/tokyo-night.png" width="240" alt="gitgud with the tokyo-night theme"></a><br><sub><code>tokyo-night</code></sub></td><td align="center"><a href="docs/screenshots/themes/solarized-dark.png"><img src="docs/screenshots/themes/solarized-dark.png" width="240" alt="gitgud with the solarized-dark theme"></a><br><sub><code>solarized-dark</code></sub></td><td align="center"><a href="docs/screenshots/themes/solarized-light.png"><img src="docs/screenshots/themes/solarized-light.png" width="240" alt="gitgud with the solarized-light theme"></a><br><sub><code>solarized-light</code></sub></td></tr>
-<tr><td align="center"><a href="docs/screenshots/themes/one-dark.png"><img src="docs/screenshots/themes/one-dark.png" width="240" alt="gitgud with the one-dark theme"></a><br><sub><code>one-dark</code></sub></td><td align="center"><a href="docs/screenshots/themes/monokai.png"><img src="docs/screenshots/themes/monokai.png" width="240" alt="gitgud with the monokai theme"></a><br><sub><code>monokai</code></sub></td><td align="center"><a href="docs/screenshots/themes/rose-pine.png"><img src="docs/screenshots/themes/rose-pine.png" width="240" alt="gitgud with the rose-pine theme"></a><br><sub><code>rose-pine</code></sub></td><td align="center"><a href="docs/screenshots/themes/rose-pine-moon.png"><img src="docs/screenshots/themes/rose-pine-moon.png" width="240" alt="gitgud with the rose-pine-moon theme"></a><br><sub><code>rose-pine-moon</code></sub></td></tr>
-<tr><td align="center"><a href="docs/screenshots/themes/rose-pine-dawn.png"><img src="docs/screenshots/themes/rose-pine-dawn.png" width="240" alt="gitgud with the rose-pine-dawn theme"></a><br><sub><code>rose-pine-dawn</code></sub></td><td align="center"><a href="docs/screenshots/themes/kanagawa.png"><img src="docs/screenshots/themes/kanagawa.png" width="240" alt="gitgud with the kanagawa theme"></a><br><sub><code>kanagawa</code></sub></td><td align="center"><a href="docs/screenshots/themes/everforest-dark.png"><img src="docs/screenshots/themes/everforest-dark.png" width="240" alt="gitgud with the everforest-dark theme"></a><br><sub><code>everforest-dark</code></sub></td><td align="center"><a href="docs/screenshots/themes/everforest-light.png"><img src="docs/screenshots/themes/everforest-light.png" width="240" alt="gitgud with the everforest-light theme"></a><br><sub><code>everforest-light</code></sub></td></tr>
+<tr><td align="center"><a href="docs/screenshots/themes/gruvbox-dark-hard.png"><img src="docs/screenshots/themes/gruvbox-dark-hard.png" width="240" alt="gitgud with the gruvbox-dark-hard theme"></a><br><sub><code>gruvbox-dark-hard</code></sub></td><td align="center"><a href="docs/screenshots/themes/gruvbox-light.png"><img src="docs/screenshots/themes/gruvbox-light.png" width="240" alt="gitgud with the gruvbox-light theme"></a><br><sub><code>gruvbox-light</code></sub></td><td align="center"><a href="docs/screenshots/themes/gruvbox-light-hard.png"><img src="docs/screenshots/themes/gruvbox-light-hard.png" width="240" alt="gitgud with the gruvbox-light-hard theme"></a><br><sub><code>gruvbox-light-hard</code></sub></td><td align="center"><a href="docs/screenshots/themes/tokyo-night.png"><img src="docs/screenshots/themes/tokyo-night.png" width="240" alt="gitgud with the tokyo-night theme"></a><br><sub><code>tokyo-night</code></sub></td></tr>
+<tr><td align="center"><a href="docs/screenshots/themes/solarized-dark.png"><img src="docs/screenshots/themes/solarized-dark.png" width="240" alt="gitgud with the solarized-dark theme"></a><br><sub><code>solarized-dark</code></sub></td><td align="center"><a href="docs/screenshots/themes/solarized-light.png"><img src="docs/screenshots/themes/solarized-light.png" width="240" alt="gitgud with the solarized-light theme"></a><br><sub><code>solarized-light</code></sub></td><td align="center"><a href="docs/screenshots/themes/one-dark.png"><img src="docs/screenshots/themes/one-dark.png" width="240" alt="gitgud with the one-dark theme"></a><br><sub><code>one-dark</code></sub></td><td align="center"><a href="docs/screenshots/themes/monokai.png"><img src="docs/screenshots/themes/monokai.png" width="240" alt="gitgud with the monokai theme"></a><br><sub><code>monokai</code></sub></td></tr>
+<tr><td align="center"><a href="docs/screenshots/themes/rose-pine.png"><img src="docs/screenshots/themes/rose-pine.png" width="240" alt="gitgud with the rose-pine theme"></a><br><sub><code>rose-pine</code></sub></td><td align="center"><a href="docs/screenshots/themes/rose-pine-moon.png"><img src="docs/screenshots/themes/rose-pine-moon.png" width="240" alt="gitgud with the rose-pine-moon theme"></a><br><sub><code>rose-pine-moon</code></sub></td><td align="center"><a href="docs/screenshots/themes/rose-pine-dawn.png"><img src="docs/screenshots/themes/rose-pine-dawn.png" width="240" alt="gitgud with the rose-pine-dawn theme"></a><br><sub><code>rose-pine-dawn</code></sub></td><td align="center"><a href="docs/screenshots/themes/kanagawa.png"><img src="docs/screenshots/themes/kanagawa.png" width="240" alt="gitgud with the kanagawa theme"></a><br><sub><code>kanagawa</code></sub></td></tr>
+<tr><td align="center"><a href="docs/screenshots/themes/everforest-dark.png"><img src="docs/screenshots/themes/everforest-dark.png" width="240" alt="gitgud with the everforest-dark theme"></a><br><sub><code>everforest-dark</code></sub></td><td align="center"><a href="docs/screenshots/themes/everforest-light.png"><img src="docs/screenshots/themes/everforest-light.png" width="240" alt="gitgud with the everforest-light theme"></a><br><sub><code>everforest-light</code></sub></td></tr>
 </table>
 
 </details>
@@ -66,12 +67,16 @@ shortcuts) without leaving gitgud. Changes apply immediately and are saved to yo
 
 <table>
 <tr>
-<td width="50%"><a href="docs/screenshots/branches.png"><img src="docs/screenshots/branches.png" alt="The Branches pane on its Remote tab"></a><br><sub>Branches with Local / Remote / Tags tabs; the Commits pane follows the selection.</sub></td>
+<td width="50%"><a href="docs/screenshots/branches.png"><img src="docs/screenshots/branches.png" alt="The Branches pane on its Remote tab"></a><br><sub>Branches with Local / Remote / Tags tabs; <code>↑1 ↓1</code> is how far a branch is from its upstream.</sub></td>
 <td width="50%"><a href="docs/screenshots/commit-form.png"><img src="docs/screenshots/commit-form.png" alt="The commit form"></a><br><sub>The commit form: subject and description.</sub></td>
 </tr>
 <tr>
 <td width="50%"><a href="docs/screenshots/maximized.png"><img src="docs/screenshots/maximized.png" alt="The Commits list maximized"></a><br><sub><code>.</code> maximizes the focused list.</sub></td>
 <td width="50%"><a href="docs/screenshots/help.png"><img src="docs/screenshots/help.png" alt="The keybinding help popup"></a><br><sub><code>?</code> lists every key.</sub></td>
+</tr>
+<tr>
+<td width="50%"><a href="docs/screenshots/discard.png"><img src="docs/screenshots/discard.png" alt="Confirming the discard of a folder's changes"></a><br><sub><code>d</code> discards a file's or folder's changes, after asking.</sub></td>
+<td width="50%"><a href="docs/screenshots/zoom.png"><img src="docs/screenshots/zoom.png" alt="The diff zoomed to full screen"></a><br><sub><code>z</code> zooms the diff to full screen.</sub></td>
 </tr>
 </table>
 
@@ -195,7 +200,7 @@ and restart. Quit with `q` (or `Ctrl+C`). Press `?` at any time for the list of 
 | Pane | Key | Shows |
 |---|---|---|
 | **Status** | `1` | Changed files, as a folder tree (or a flat list). `XY` shows staged / unstaged state like `git status`. |
-| **Branches** | `2` | Tabs for **Local** branches, **Remote** branches and **Tags** (switch with `[` and `]`). The checked-out branch is marked `*`. |
+| **Branches** | `2` | Tabs for **Local** branches, **Remote** branches and **Tags** (switch with `[` and `]`). The checked-out branch is marked `*`. Next to a branch, `↑2` means 2 commits to push, `↓1` means 1 to pull (both can show: `↑2 ↓1`), and `gone` means its upstream branch was deleted. The title bar shows the same for the current branch. |
 | **Commits** | `3` | The history of whatever is selected in Branches. |
 | **Stash** | `4` | Your stashes. It is one line tall (the title shows the count) and grows while focused. |
 | **Diff** | `Enter` | Always on the right: the change, commit or stash selected in the focused list. |
@@ -225,6 +230,25 @@ gitgud runs one repository-changing operation at a time (stage, check out, commi
 start another while one is still running you get "Busy: still pushing, try again in a moment" instead of
 two commands racing on the index; reading (browsing, diffs) is never blocked. Quitting while a git
 command is still running waits for it to finish and says so, so an operation is never cut in half.
+
+### Discarding changes
+
+In the Status pane, `d` throws away the changes of the selected file, or of **every changed file under the selected
+folder** (tree view). gitgud always asks first, and says exactly what will happen:
+
+<p align="center"><img src="docs/screenshots/discard.png" alt="The confirmation dialog for discarding the changes in a folder" width="760"></p>
+
+| The file is... | Discarding it... |
+|---|---|
+| modified, deleted, or staged | puts it back as in the last commit; staged changes are discarded too |
+| new and staged (`A`) | removes it from the index and deletes the file |
+| renamed (staged) | undoes the rename: the new name goes, the old file comes back |
+| untracked (`??`) | deletes the file (and the folders it leaves empty) |
+| in conflict | is skipped: resolve the conflict first |
+
+Only `y` confirms: `Enter` deliberately does not, and `n`, `Esc` and `q` cancel. **It cannot be undone**, because
+git does not keep discarded edits (stash them first if you are unsure). `d` only works while the Status
+pane is the one you are looking at, so it never acts on a list you did not mean.
 
 ### The command palette
 
@@ -261,6 +285,7 @@ change lasts only until you quit.
 | Get a big list | `.` maximizes the focused list; `Tab` / `1`–`4` switch lists while staying maximized |
 | Pick up changes made outside gitgud | `r` reloads every list (there is no file watcher yet) |
 | Change the theme | `Ctrl+P`, `theme`, `Enter`, move to preview, `Enter` (or set `theme = ...` in the [config file](#configuration)) |
+| Throw away changes to a file or folder | In Status, select it and press `d`, then `y` to confirm (see [Discarding changes](#discarding-changes)) |
 | Rebind a key | `Ctrl+P`, `shortcuts`, pick the action, *Change the shortcut…*, press the new key |
 | Run a command without its key | `Ctrl+P`, type a few letters of its name |
 
@@ -274,6 +299,7 @@ change lasts only until you quit.
 | `Enter` / `Esc` | Move focus inward (list → diff; Branches → its commits → diff) / back out |
 | `Space` | The action for the selection in the focused pane: stage in Status, check out in Branches |
 | `s` `o` | The same two actions, usable from any pane |
+| `d` | Discard the changes of the selected file or folder (Status pane only; asks first) |
 | `c` `a` `P` `p` `[` `]` | Commit, stage all, push, pull, previous / next Branches tab: they work whichever pane has focus |
 | `Ctrl+P` | Command palette: run commands, change settings, edit shortcuts |
 | `?` | Show all keys. `q` quits |
@@ -332,7 +358,7 @@ default such as `# key.commit = c`), keeps everything else byte for byte, and re
 
 ### Themes
 
-gitgud ships with 20 colour themes:
+gitgud ships with 22 colour themes:
 
 | Theme | Variants |
 |---|---|
@@ -340,7 +366,7 @@ gitgud ships with 20 colour themes:
 | Catppuccin | `catppuccin-mocha`, `catppuccin-macchiato`, `catppuccin-frappe`, `catppuccin-latte` (light) |
 | Dracula | `dracula` |
 | Nord | `nord` |
-| Gruvbox | `gruvbox-dark`, `gruvbox-light` |
+| Gruvbox | `gruvbox-dark`, `gruvbox-dark-hard`, `gruvbox-light`, `gruvbox-light-hard` (the "hard" variants use the high-contrast background) |
 | Tokyo Night | `tokyo-night` |
 | Solarized | `solarized-dark`, `solarized-light` |
 | One Dark | `one-dark` |
@@ -351,7 +377,7 @@ gitgud ships with 20 colour themes:
 
 Set one with `theme = <name>`; `gitgud --themes` previews all of them with a swatch of their colours.
 Names are case-insensitive and `_` / spaces count as dashes; short names such as `catppuccin`, `gruvbox`,
-`solarized`, `tokyonight`, `onedark`, `rosepine` and `everforest` pick the usual variant. An unknown name
+`solarized`, `tokyonight`, `onedark`, `rosepine` and `everforest` pick the usual variant (`gruvbox-hard` picks `gruvbox-dark-hard`). An unknown name
 keeps the default theme and logs the list of valid names to `gitgud.log`.
 
 The named themes use exact RGB colours and paint their own background; `default` keeps your terminal's
@@ -402,7 +428,8 @@ settings claim the same key, the action that comes first in the table below keep
 invalid key lists, are logged. The commit form and confirmation dialogs keep fixed keys.
 
 **Global keys.** All shortcuts work whichever pane has focus, except the ones that mean "the selection
-here" (`activate` / `Space`, moving, `Enter` / `Esc`). `stage` and `checkout` are the pane-independent
+here" (`activate` / `Space`, moving, `Enter` / `Esc`) and `discard`, which only works in the Status pane because it
+is destructive. `stage` and `checkout` are the pane-independent
 versions of what `Space` does in the Status and Branches panes.
 
 All actions and their defaults:
@@ -429,6 +456,7 @@ All actions and their defaults:
 | `top` | `g`, `Home` | Jump to top |
 | `bottom` | `G`, `End` | Jump to bottom |
 | `refresh` | `r` | Reload every list |
+| `discard` | `d` | Discard all changes to the selected file or folder (Status pane, asks first) |
 | `stage_all` | `a` | Stage / unstage all changes |
 | `stage` | `s` | Stage / unstage the selected change or folder (from any pane) |
 | `checkout` | `o` | Check out the selected branch / tag (from any pane) |

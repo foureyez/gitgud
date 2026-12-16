@@ -36,6 +36,7 @@ KEY_INFO := #partial [Action]Key_Info {
 	.Top         = {"top", "jump to top", "g, home"},
 	.Bottom      = {"bottom", "jump to bottom", "G, end"},
 	.Refresh     = {"refresh", "reload every list", "r"},
+	.Discard     = {"discard", "discard all changes to the selected file or folder (Status pane, asks first)", "d"},
 	.Stage_All   = {"stage_all", "stage / unstage all changes", "a"},
 	.Stage       = {"stage", "stage / unstage the selected change or folder (from any pane)", "s"},
 	.Checkout    = {"checkout", "check out the selected branch / tag (from any pane)", "o"},
@@ -69,6 +70,7 @@ HINT_GROUPS := []Hint_Group {
 	{{.Focus_Out}, "back", ""},
 	{{.Activate}, "checkout", ""}, // description follows the pane (see hint_bindings)
 	{{.Stage_All}, "stage all", ""},
+	{{.Discard}, "discard", ""},
 	{{.Commit}, "commit", ""},
 	{{.Push}, "push", ""},
 	{{.Pull}, "pull", ""},

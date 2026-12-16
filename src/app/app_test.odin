@@ -1,5 +1,8 @@
 package app
 
+import "base:runtime"
+import "core:mem"
+import "core:slice"
 import "core:strings"
 import "core:testing"
 
@@ -267,4 +270,129 @@ test_activity_label :: proc(t: ^testing.T) {
 test_version_label :: proc(t: ^testing.T) {
 	testing.expect(t, strings.has_prefix(version_label(), "v"))
 	testing.expect(t, len(version_label()) > 1)
+}
+
+@(private = "file")
+rename_status :: proc() -> git.Status {
+	return git.status_parse(
+		strings.concatenate(
+			{
+				"2 R. N... 100644 100644 100644 a b R100 src/new.txt\x00old/place.txt\x00",
+				"2 .R N... 100644 100644 100644 a b R100 src/intent.txt\x00src/was.txt\x00",
+				"1 M. N... 100644 100644 100644 a b src/plain.txt\x00",
+				"2 R. N... 100644 100644 100644 a b R100 inside/moved.txt\x00elsewhere/moved.txt\x00",
+			},
+		),
+	)
+}
+
+@(test)
+test_rename_paths_for_staging :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	s := rename_status()
+	defer git.status_free(&s)
+	testing.expect_value(t, len(s.entries), 4)
+
+	// Unstaging a staged rename takes the old path along; otherwise its deletion would stay staged.
+	staged_rename := s.entries[0]
+	testing.expect_value(t, staged_rename.kind, git.Entry_Kind.Renamed)
+	testing.expect(t, slice.equal(rename_sources(staged_rename, true), []string{"old/place.txt"}))
+	// Staging has nothing to add for the old path (it no longer exists), so the old path would only make git complain.
+	testing.expect_value(t, len(rename_sources(staged_rename, false)), 0)
+	// An unstaged rename (intent-to-add) is one change on both paths either way.
+	testing.expect(t, slice.equal(rename_sources(s.entries[1], false), []string{"src/was.txt"}))
+	testing.expect(t, slice.equal(rename_sources(s.entries[1], true), []string{"src/was.txt"}))
+	// Ordinary files never get an extra path.
+	testing.expect_value(t, len(rename_sources(s.entries[2], true)), 0)
+	testing.expect_value(t, len(rename_sources(s.entries[2], false)), 0)
+
+	// A folder: unstaging includes the old locations of renames inside it, even from outside the folder; staging adds nothing.
+	testing.expect(t, slice.equal(folder_rename_sources(s, "inside", true), []string{"elsewhere/moved.txt"}))
+	testing.expect(t, slice.equal(folder_rename_sources(s, "src", true), []string{"old/place.txt", "src/was.txt"}))
+	testing.expect_value(t, len(folder_rename_sources(s, "src", false)), 0)
+	testing.expect_value(t, len(folder_rename_sources(s, "other", true)), 0)
+}
+
+@(test)
+test_job_clone_copies_extra_paths :: proc(t: ^testing.T) {
+	temp := []string{"new.txt", "old.txt"}
+	j := job_clone(Job{kind = .Stage, path = "a", extra_paths = temp})
+	defer job_free(&j)
+	testing.expect_value(t, len(j.extra_paths), 2)
+	testing.expect(t, raw_data(j.extra_paths[0]) != raw_data(temp[0])) // owned copies, safe to outlive the caller's strings
+	testing.expect_value(t, j.extra_paths[1], "old.txt")
+}
+
+@(test)
+test_one_repo_mutation_at_a_time :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	state := app_init()
+	defer app_destroy(&state)
+	state.repo = .Ready
+	state.repo_dir = strings.clone("/nonexistent-gitgud-test")
+
+	// Something is already running: every other repo-changing job is refused and nothing is started.
+	state.mutating = .Push
+	for kind in ([]Task_Kind{.Stage, .Checkout, .Commit, .Push, .Pull}) {
+		started := run_job(&state, Job{kind = kind, dir = state.repo_dir})
+		testing.expectf(t, !started, "%v started while a push was running", kind)
+	}
+	testing.expect_value(t, len(state.activity), 0)
+	testing.expect_value(t, state.mutating, Task_Kind.Push)
+	testing.expect_value(t, state.status, "Busy: still pushing, try again in a moment")
+
+	// The user-facing entry points refuse too: Space, stage all, checkout, push, pull.
+	view_set_source(&state.views[.Status], rename_status())
+	for a in ([]Action{.Stage, .Stage_All, .Activate, .Push, .Pull, .Checkout}) { apply_action(&state, a) }
+	testing.expect_value(t, len(state.activity), 0)
+
+	// A refused commit keeps its text, un-busies the form and says why.
+	state.modal = Modal{kind = .Commit}
+	tui.text_edit_insert_string(&state.modal.form.subject, "message")
+	submit_commit(&state)
+	form := &state.modal.form
+	testing.expect(t, !form.busy)
+	testing.expect(t, strings.contains(form.error, "pushing"), form.error)
+	testing.expect_value(t, tui.text_edit_string(&form.subject, context.temp_allocator), "message")
+	modal_close(&state)
+
+	// Loads are reads: they are not blocked by a running mutation.
+	testing.expect(t, !is_mutation(.List) && !is_mutation(.Detail) && !is_mutation(.Root))
+	testing.expect(t, is_mutation(.Stage) && is_mutation(.Checkout) && is_mutation(.Commit) && is_mutation(.Push) && is_mutation(.Pull))
+
+	// The guard is released when the job finishes, whatever its outcome (a failed push included).
+	for kind in ([]Task_Kind{.Push, .Stage, .Checkout, .Pull}) {
+		state.mutating = kind
+		append(&state.activity, Activity{kind, .Status})
+		res := new(Result)
+		res.kind, res.err = kind, strings.clone("boom")
+		handle_custom(&state, tui.Custom_Event{int(kind), res})
+		testing.expectf(t, state.mutating == .None, "%v did not release the guard", kind)
+		modal_close(&state)
+	}
+	testing.expect_value(t, len(state.activity), 0)
+}
+
+@(test)
+test_shutdown_waits_for_workers_and_frees_results :: proc(t: ^testing.T) {
+	// Workers allocate through a tracking allocator that is destroyed right after shutdown_tasks:
+	// if any worker or result outlived it, the allocation map would not be empty (or memory would be corrupted).
+	track: mem.Tracking_Allocator
+	mem.tracking_allocator_init(&track, runtime.heap_allocator())
+	state: App_State
+	{
+		context.allocator = mem.tracking_allocator(&track)
+		state = app_init()
+		for _ in 0 ..< 12 {
+			append(&state.activity, Activity{.None, .Status})
+			spawn(Job{kind = .None, key = "k", dir = "d"}) // a worker that builds a Result and posts it
+		}
+		shutdown_tasks(&state)
+		app_destroy(&state)
+	}
+	leaks := len(track.allocation_map)
+	mem.tracking_allocator_destroy(&track)
+	testing.expect_value(t, leaks, 0)
+	testing.expect_value(t, tui.tasks_running(), 0)
+	testing.expect(t, tui.next_posted() == nil, "no result may be left in the queue")
 }

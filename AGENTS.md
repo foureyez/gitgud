@@ -117,3 +117,8 @@ bash build.sh bench                                      # perf regression check
   colours as parameters or use nil (the base style fills them in).
 - Adding a theme: append to `THEMES` in `app/theme.odin` with the *published* hex values (check the official
   palette; do not rely on memory) and run `odin test src/app`; the palette test catches typos and unreadable colours.
+- Background work: use `tui.run_task` / `run_job`, never your own detached thread (`self_cleanup`). Workers must be
+  joinable so `shutdown_tasks` can wait for them before the allocator is destroyed; anything that changes the
+  repository must be a `is_mutation` job so it is serialized.
+- Every git call goes through `git.run`, which passes `--literal-pathspecs`. Pass file names as plain arguments (after
+  `--`), and pass both paths of a rename when unstaging it.

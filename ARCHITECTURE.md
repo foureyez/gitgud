@@ -366,6 +366,29 @@ The loop never blocks in `render` or `handle_event`; slow work (git) runs in
 `run_task` workers that post results back. The app only repaints after an
 event, so an idle app uses no CPU and writes no bytes.
 
+### Concurrency rules
+
+- **Workers are joined, never detached.** `tui.run_task` keeps every worker thread in a pool
+  (reaping finished ones as new tasks start). The `Thread` structs and task records always use the
+  plain heap allocator, never the caller's: a self-cleaning thread would free its own struct through
+  the caller's allocator after its work finished, i.e. possibly after that allocator (the debug tracking
+  allocator) was destroyed. `tui.tasks_wait()` joins them all.
+- **Orderly shutdown.** `app.run` defers `shutdown_tasks`, which runs before the state, the terminal
+  doorbell and the allocator are torn down: it restores the terminal, waits for running git
+  commands (printing "waiting for N running git operations" if there are any), and frees the results
+  they posted. Quitting during a slow push therefore waits for it; there is no orphaned or half-finished
+  operation and no leak report.
+- **One repository mutation at a time.** `run_job` refuses a Stage, Checkout, Commit, Push or Pull while
+  another is running (`state.mutating`; "Busy: still pushing, try again in a moment"), and the guard is
+  released in `handle_custom` for every outcome. Besides avoiding races on the index and working tree,
+  this stops a second keypress from acting on a status that is already out of date (a double `Space`
+  would otherwise stage and then misjudge and unstage). Loads only read and run freely.
+- **Paths are literal.** `git.run` always passes `--literal-pathspecs`, so a file called `a*.txt` or
+  `[x].txt` is that file, not a pattern that stages or unstages its neighbours.
+- **Renames are two paths.** A staged rename is a deletion of the old path plus an addition of the new
+  one, so unstaging passes both (`rename_sources`, `folder_rename_sources`); passing only the new path
+  leaves the deletion staged.
+
 ---
 
 ## Profiling (`src/prof/`, `src/bench/`)

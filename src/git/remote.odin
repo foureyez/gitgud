@@ -24,24 +24,38 @@ has_upstream :: proc(dir: string) -> bool {
 	return res.ok
 }
 
-// default_remote picks "origin" when present, otherwise the first remote.
+// choose_remote picks the remote to publish a branch without an upstream to:
+// "origin" when it exists, otherwise the only configured remote. With several
+// remotes and none called origin there is no safe default (the first one could
+// be the wrong server), so it returns an error naming them instead.
 @(private)
-default_remote :: proc(dir: string, allocator := context.allocator) -> string {
+choose_remote :: proc(dir, branch: string, allocator := context.allocator) -> (remote: string, err: string) {
 	res := run({"remote"}, dir)
 	defer run_result_free(&res)
-	first := ""
+	names := make([dynamic]string, context.temp_allocator)
 	rest := res.stdout
 	for line in strings.split_lines_iterator(&rest) {
 		name := strings.trim_space(line)
 		if name == "" { continue }
-		if name == "origin" { return strings.clone(name, allocator) }
-		if first == "" { first = name }
+		if name == "origin" { return strings.clone(name, allocator), "" }
+		append(&names, name)
 	}
-	return strings.clone(first, allocator)
+	switch len(names) {
+	case 0: return "", strings.clone("No remote configured", allocator)
+	case 1: return strings.clone(names[0], allocator), ""
+	}
+	return "", strings.concatenate(
+		{
+			"Several remotes (", strings.join(names[:], ", ", context.temp_allocator), ") and none is called 'origin'. ",
+			"Choose one and set the upstream yourself, e.g. `git push --set-upstream ", names[0], " ", branch, "`",
+		},
+		allocator,
+	)
 }
 
 // push_current pushes every local commit of the checked-out branch. A branch
-// without an upstream is published to the default remote and set to track it.
+// without an upstream is published to `origin` (or the only remote) and set to
+// track it; see choose_remote for what happens when that is ambiguous.
 // Returns a one-line summary, or git's error text.
 push_current :: proc(dir := "", allocator := context.allocator) -> (text: string, err: string) {
 	branch := current_branch(dir, context.temp_allocator)
@@ -53,8 +67,8 @@ push_current :: proc(dir := "", allocator := context.allocator) -> (text: string
 		res = run({"push"}, dir, allocator)
 		summary = strings.concatenate({"Pushed '", branch, "'"}, allocator)
 	} else {
-		remote := default_remote(dir, context.temp_allocator)
-		if remote == "" { return "", strings.clone("No remote configured", allocator) }
+		remote, rerr := choose_remote(dir, branch, context.temp_allocator)
+		if rerr != "" { return "", strings.clone(rerr, allocator) }
 		res = run({"push", "--set-upstream", remote, branch}, dir, allocator)
 		summary = strings.concatenate({"Pushed '", branch, "' to ", remote, " (now tracking)"}, allocator)
 	}

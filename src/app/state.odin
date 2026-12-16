@@ -163,7 +163,7 @@ App_State :: struct {
 	modal:         Modal,
 	keymap:        Keymap,
 	pull_strategy: git.Pull_Strategy,
-	remote_busy:   bool, // a push / pull is running; a second one waits
+	mutating:      Task_Kind, // the repo-changing job in flight (.None when idle); only one runs at a time
 	want_suspend:  bool, // set by the Suspend action; the loop calls tui.suspend
 
 	// frame holds the geometry of the last rendered frame (from compute_frame).
@@ -326,11 +326,47 @@ modal_confirm :: proc(state: ^App_State, title, body: string, job: Job) {
 
 // ── Task orchestration ───────────────────────────────────────────────────────
 
+// is_mutation says whether a job changes the repository (index, HEAD, working
+// tree, remotes). Loads only read, so they may overlap with anything.
+is_mutation :: proc(k: Task_Kind) -> bool {
+	switch k {
+	case .Stage, .Checkout, .Commit, .Push, .Pull: return true
+	case .None, .Root, .List, .Detail: return false
+	}
+	return false
+}
+
+@(private = "file")
+MUTATION_ING := [Task_Kind]string {
+	.None     = "",
+	.Root     = "",
+	.List     = "",
+	.Detail   = "",
+	.Stage    = "staging",
+	.Checkout = "checking out",
+	.Commit   = "committing",
+	.Push     = "pushing",
+	.Pull     = "pulling",
+}
+
 // run_job starts a background job and records it as running activity, so the
-// status bar can say what the app is waiting for.
-run_job :: proc(state: ^App_State, job: Job) {
+// status bar can say what the app is waiting for. Jobs that change the
+// repository run strictly one at a time: starting a second one while the first
+// is still running (a double Space, a checkout during a push) would race on
+// the index or the working tree, and its decision (stage or unstage?) would be
+// based on a status that is already out of date. Such a job is refused with a
+// status message and false is returned; the caller must not assume it started.
+run_job :: proc(state: ^App_State, job: Job) -> bool {
+	if is_mutation(job.kind) {
+		if state.mutating != .None {
+			state_set_status(state, "Busy: still %s, try again in a moment", MUTATION_ING[state.mutating])
+			return false
+		}
+		state.mutating = job.kind
+	}
 	append(&state.activity, Activity{job.kind, job.view})
 	spawn(job)
+	return true
 }
 
 // finish_activity forgets one running job of the given kind and view.
@@ -714,13 +750,41 @@ stage_selected :: proc(state: ^App_State) {
 		for e in s.entries { any_unstaged ||= path_under(e.path, folder) && git.entry_is_unstaged(e) }
 		job.path = fmt.tprintf("%s/", folder) // a pathspec: git add / reset cover the whole folder
 		job.unstage = !any_unstaged
+		job.extra_paths = folder_rename_sources(s, folder, job.unstage)
 	} else {
 		sel := view_selected_src(v)
 		if sel < 0 || sel >= len(s.entries) { return }
 		e := s.entries[sel]
 		job.path, job.unstage = e.path, !git.entry_is_unstaged(e)
+		job.extra_paths = rename_sources(e, job.unstage)
 	}
 	run_job(state, job)
+}
+
+// rename_sources lists the extra path a Status row needs besides its own. A
+// staged rename is two index changes (the old path deleted, the new one added);
+// unstaging only the new path would leave the deletion staged, so the old path
+// goes along. Staging a plain rename needs no extra path (only the new file has
+// anything to add), except for an unstaged rename (intent-to-add) where the old
+// path is part of the change too. Allocated with the temp allocator.
+rename_sources :: proc(e: git.Entry, unstage: bool) -> []string {
+	if e.kind != .Renamed || e.orig_path == "" { return nil }
+	if !unstage && e.y != 'R' && e.y != 'C' { return nil }
+	out := make([]string, 1, context.temp_allocator)
+	out[0] = e.orig_path
+	return out
+}
+
+// folder_rename_sources collects the old paths of the renames inside `folder`
+// when unstaging it: a file moved into the folder from elsewhere must have its
+// old location unstaged too, or its deletion stays staged.
+folder_rename_sources :: proc(s: git.Status, folder: string, unstage: bool) -> []string {
+	if !unstage { return nil }
+	out := make([dynamic]string, context.temp_allocator)
+	for e in s.entries {
+		if e.kind == .Renamed && e.orig_path != "" && path_under(e.path, folder) { append(&out, e.orig_path) }
+	}
+	return out[:]
 }
 
 // stage_all_unstages reports whether "stage all" would unstage: true when
@@ -857,7 +921,6 @@ handle_commit_key :: proc(state: ^App_State, ke: tui.Key_Event) -> (quit: bool) 
 	return false
 }
 
-@(private = "file")
 submit_commit :: proc(state: ^App_State) {
 	form := &state.modal.form
 	subject := strings.trim_space(tui.text_edit_string(&form.subject, context.temp_allocator))
@@ -871,18 +934,17 @@ submit_commit :: proc(state: ^App_State) {
 	delete(form.error)
 	form.error = ""
 	form.busy = true
-	run_job(state, Job{kind = .Commit, dir = state.repo_dir, subject = subject, body = body})
+	if !run_job(state, Job{kind = .Commit, dir = state.repo_dir, subject = subject, body = body}) {
+		form.busy = false // another operation is still running; keep the text and let the user retry
+		delete(form.error)
+		form.error = strings.clone(fmt.tprintf("Still %s: try again in a moment", MUTATION_ING[state.mutating]))
+	}
 }
 
 // remote_op pushes or pulls the checked-out branch (Branches / Commits panes).
 @(private = "file")
 remote_op :: proc(state: ^App_State, kind: Task_Kind) {
 	if state.repo != .Ready { return }
-	if state.remote_busy {
-		state_set_status(state, "A push / pull is already running")
-		return
-	}
-	state.remote_busy = true
 	run_job(state, Job{kind = kind, dir = state.repo_dir, strategy = state.pull_strategy})
 }
 
@@ -956,6 +1018,7 @@ handle_custom :: proc(state: ^App_State, ce: tui.Custom_Event) {
 		free(res)
 	}
 	finish_activity(state, res.kind, res.view)
+	if is_mutation(res.kind) { state.mutating = .None }
 
 	switch res.kind {
 	case .None:
@@ -991,7 +1054,6 @@ handle_custom :: proc(state: ^App_State, ce: tui.Custom_Event) {
 		state_set_status(state, "Committed %s", res.text)
 		reload_all(state)
 	case .Push, .Pull:
-		state.remote_busy = false
 		if res.err != "" {
 			modal_message(state, " Push failed " if res.kind == .Push else " Pull failed ", res.err)
 			return
@@ -1062,7 +1124,6 @@ apply_detail :: proc(state: ^App_State, res: ^Result) {
 	res.payload = nil
 }
 
-@(private = "file")
 free_payload :: proc(p: ^Payload) {
 	switch &x in p {
 	case git.Status: git.status_free(&x)
@@ -1086,4 +1147,21 @@ set_title :: proc(state: ^App_State, s: git.Status) {
 	if len(s.entries) > 0 { strings.write_string(&sb, " *") }
 	strings.write_byte(&sb, ' ')
 	state.title = strings.to_string(sb)
+}
+
+// shutdown_tasks waits for every background task and frees the results they
+// posted. Call it before the allocator the tasks use (the debug tracking
+// allocator) and the UI's doorbell are torn down: a worker that is still
+// running at that point would allocate from freed memory, and its result would
+// show up as a leak. A slow git command (a push over a bad connection) makes
+// quitting wait for it, which is reported so the pause is not a mystery.
+shutdown_tasks :: proc(state: ^App_State) {
+	if n := tui.tasks_running(); n > 0 {
+		fmt.eprintfln("gitgud: waiting for %d running git operation%s to finish ...", n, "" if n == 1 else "s")
+	}
+	tui.tasks_wait()
+	for ev := tui.next_posted(); ev != nil; ev = tui.next_posted() {
+		if ce, ok := ev.(tui.Custom_Event); ok { result_discard(cast(^Result)ce.data) }
+	}
+	clear(&state.activity)
 }

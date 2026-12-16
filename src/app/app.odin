@@ -47,6 +47,12 @@ run :: proc() {
 	app_state := app_init()
 	app_apply_config(&app_state, &cfg)
 	defer app_destroy(&app_state)
+	// Runs before the state, the terminal and (in debug builds) the tracking
+	// allocator are torn down: no worker may still be using any of them.
+	defer {
+		tui.terminal_restore() // so a wait for a slow git command is visible on the normal screen
+		shutdown_tasks(&app_state)
+	}
 
 	app_tick(&app_state) // starts the first async loads
 

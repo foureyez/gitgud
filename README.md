@@ -158,6 +158,11 @@ in the background, so you can keep moving while a push or a slow `status` runs.
 
 Failures (a rejected push, a diverged pull) open a dialog with git's own message.
 
+gitgud runs one repository-changing operation at a time (stage, check out, commit, push, pull). If you
+start another while one is still running you get "Busy: still pushing, try again in a moment" instead of
+two commands racing on the index; reading (browsing, diffs) is never blocked. Quitting while a git
+command is still running waits for it to finish and says so, so an operation is never cut in half.
+
 ### Everyday tasks
 
 | I want to... | Do this |
@@ -379,6 +384,8 @@ key.stage = space, s
 | A setting has no effect | Settings are read at startup: restart. Then look for a warning in `gitgud.log`. |
 | A key does nothing | Press `?` for the live key list. Another action of yours may have taken the key (see Conflicts); check `gitgud.log`. |
 | "git: command not found" or errors on every pane | `git` must be on the `PATH` that gitgud is started with. |
+| "Busy: still ..." in the status bar | One change to the repository runs at a time. Wait for the activity label on the right to clear and try again. |
+| gitgud pauses for a while when quitting | A git command (usually a push or pull over a slow connection) is still running; gitgud prints "waiting for ... to finish" and exits when it is done. `Ctrl+C` in the shell stops it immediately. |
 | `P` / `p` fail with an authentication error | ssh runs in batch mode and cannot prompt inside the TUI. Use an ssh agent or a git credential helper. |
 | Wrong config directory | See [Where the config file lives](#where-the-config-file-lives); on Linux / macOS `XDG_CONFIG_HOME` overrides `~/.config`. |
 

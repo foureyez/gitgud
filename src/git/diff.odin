@@ -77,12 +77,20 @@ diff_without_head :: proc(path, dir: string, allocator := context.allocator) -> 
 
 // stage_path stages (or, when `unstage`, unstages) one path.
 stage_path :: proc(path: string, unstage: bool, dir := "", allocator := context.allocator) -> (err: string) {
-	res: Run_Result
+	return stage_paths({path}, unstage, dir, allocator)
+}
+
+// stage_paths stages (or unstages) several paths in one git call. A renamed
+// file needs both its new and its old path to be unstaged completely.
+stage_paths :: proc(paths: []string, unstage: bool, dir := "", allocator := context.allocator) -> (err: string) {
+	args := make([dynamic]string, context.temp_allocator)
 	if unstage {
-		res = run({"reset", "-q", "--", path}, dir, allocator) // works before the first commit too
+		append(&args, "reset", "-q", "--") // works before the first commit too
 	} else {
-		res = run({"add", "--", path}, dir, allocator)
+		append(&args, "add", "--")
 	}
+	append(&args, ..paths)
+	res := run(args[:], dir, allocator)
 	defer run_result_free(&res, allocator)
 	if !res.ok { return strings.clone(strings.trim_space(res.stderr), allocator) }
 	return ""

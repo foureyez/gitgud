@@ -320,3 +320,192 @@ test_commit_push_pull :: proc(t: ^testing.T, tmp, bare: string) {
 	testing.expect_value(t, perr, "")
 	delete(text)
 }
+
+// publishing a branch that has no upstream must pick the remote unambiguously.
+@(test)
+test_push_remote_choice :: proc(t: ^testing.T) {
+	probe := run({"--version"})
+	defer run_result_free(&probe)
+	if !probe.ok { return }
+
+	root, rerr := os.make_directory_temp("", "gitgud-remotes-*", context.allocator)
+	if rerr != nil { return }
+	defer {
+		os.remove_all(root)
+		delete(root)
+	}
+
+	// A fresh repo with one commit on `main`, plus bare repos "alpha", "beta" and "origin".
+	repo := fmt.tprintf("%s/work", root)
+	testing.expect(t, os.make_directory(repo) == nil)
+	testing.expect(t, sh(repo, "init", "-q", "-b", "main"))
+	testing.expect(t, sh(repo, "config", "user.email", "t@example.com"))
+	testing.expect(t, sh(repo, "config", "user.name", "Test"))
+	testing.expect(t, sh(repo, "config", "commit.gpgsign", "false"))
+	_ = os.write_entire_file_from_string(fmt.tprintf("%s/a.txt", repo), "one\n")
+	testing.expect(t, sh(repo, "add", "a.txt"))
+	testing.expect(t, sh(repo, "commit", "-qm", "init"))
+
+	bare :: proc(root, name: string) -> string {
+		dir := fmt.tprintf("%s/%s.git", root, name)
+		_ = os.make_directory(dir)
+		_ = sh(dir, "init", "-q", "--bare", "-b", "main")
+		return dir
+	}
+	has_branch :: proc(git_dir: string) -> bool {
+		res := run({"--git-dir", git_dir, "rev-parse", "--verify", "-q", "refs/heads/main"})
+		defer run_result_free(&res)
+		return res.ok
+	}
+	upstream_of_main :: proc(repo: string) -> string {
+		res := run({"rev-parse", "--abbrev-ref", "main@{u}"}, repo)
+		defer run_result_free(&res)
+		return strings.clone(strings.trim_space(res.stdout), context.temp_allocator)
+	}
+	alpha, beta, origin := bare(root, "alpha"), bare(root, "beta"), bare(root, "origin")
+
+	// No remote at all.
+	text, err := push_current(repo)
+	testing.expect_value(t, text, "")
+	testing.expect(t, strings.contains(err, "No remote"), err)
+	delete(err)
+
+	// Several remotes and none called origin: refuse, say what to do, and push nothing anywhere.
+	testing.expect(t, sh(repo, "remote", "add", "alpha", alpha))
+	testing.expect(t, sh(repo, "remote", "add", "beta", beta))
+	text, err = push_current(repo)
+	testing.expect_value(t, text, "")
+	testing.expect(t, strings.contains(err, "alpha") && strings.contains(err, "beta"), err) // names the choices
+	testing.expect(t, strings.contains(err, "--set-upstream"), err) // and how to resolve it
+	delete(err)
+	testing.expect(t, !has_branch(alpha) && !has_branch(beta), "an ambiguous push must not publish anywhere")
+	testing.expect_value(t, upstream_of_main(repo), "") // and no upstream was configured
+
+	// Removing one leaves a sole remote, which is unambiguous even though it is not called origin.
+	testing.expect(t, sh(repo, "remote", "remove", "beta"))
+	text, err = push_current(repo)
+	testing.expect_value(t, err, "")
+	testing.expect(t, strings.contains(text, "alpha"), text)
+	delete(text)
+	testing.expect(t, has_branch(alpha))
+	testing.expect_value(t, upstream_of_main(repo), "alpha/main")
+
+	// With an origin among several remotes, origin is the one used.
+	testing.expect(t, sh(repo, "checkout", "-q", "-b", "topic"))
+	testing.expect(t, sh(repo, "remote", "add", "beta", beta))
+	testing.expect(t, sh(repo, "remote", "add", "origin", origin))
+	_ = os.write_entire_file_from_string(fmt.tprintf("%s/b.txt", repo), "two\n")
+	testing.expect(t, sh(repo, "add", "b.txt"))
+	testing.expect(t, sh(repo, "commit", "-qm", "topic work"))
+	text, err = push_current(repo)
+	testing.expect_value(t, err, "")
+	testing.expect(t, strings.contains(text, "origin"), text)
+	delete(text)
+	topic_on :: proc(git_dir: string) -> bool {
+		res := run({"--git-dir", git_dir, "rev-parse", "--verify", "-q", "refs/heads/topic"})
+		defer run_result_free(&res)
+		return res.ok
+	}
+	testing.expect(t, topic_on(origin))
+	testing.expect(t, !topic_on(beta), "must not publish to a remote that is not origin")
+	free_all(context.temp_allocator)
+}
+
+// File names with glob characters are literal paths, not patterns.
+@(test)
+test_literal_pathspecs :: proc(t: ^testing.T) {
+	probe := run({"--version"})
+	defer run_result_free(&probe)
+	if !probe.ok { return }
+	dir, derr := os.make_directory_temp("", "gitgud-glob-*", context.allocator)
+	if derr != nil { return }
+	defer {
+		os.remove_all(dir)
+		delete(dir)
+	}
+	testing.expect(t, sh(dir, "init", "-q", "-b", "main"))
+	testing.expect(t, sh(dir, "config", "user.email", "t@example.com"))
+	testing.expect(t, sh(dir, "config", "user.name", "Test"))
+	testing.expect(t, sh(dir, "config", "commit.gpgsign", "false"))
+	for name in ([]string{"a*.txt", "abc.txt", "[x].txt", "x.txt", "q?.txt", "qz.txt"}) {
+		_ = os.write_entire_file_from_string(fmt.tprintf("%s/%s", dir, name), "content\n")
+	}
+
+	staged_names :: proc(dir: string) -> []string {
+		st, err := status_load(dir)
+		defer status_free(&st)
+		names := make([dynamic]string, context.temp_allocator)
+		if err != "" { return names[:] }
+		for e in st.entries { if entry_is_staged(e) { append(&names, strings.clone(e.path, context.temp_allocator)) } }
+		slice.sort(names[:])
+		return names[:]
+	}
+
+	// Staging "a*.txt" stages that one file, not everything it would match as a pattern.
+	testing.expect_value(t, stage_path("a*.txt", false, dir), "")
+	testing.expect(t, slice.equal(staged_names(dir), []string{"a*.txt"}), "staging 'a*.txt' staged other files")
+	testing.expect_value(t, stage_path("[x].txt", false, dir), "")
+	testing.expect_value(t, stage_path("q?.txt", false, dir), "")
+	testing.expect(t, slice.equal(staged_names(dir), []string{"[x].txt", "a*.txt", "q?.txt"}), "only the three literal names may be staged")
+
+	// Unstaging is literal too: stage abc.txt, then unstage "a*.txt" and abc.txt must stay staged.
+	testing.expect_value(t, stage_path("abc.txt", false, dir), "")
+	testing.expect_value(t, stage_path("a*.txt", true, dir), "")
+	testing.expect(t, slice.contains(staged_names(dir), "abc.txt"), "unstaging 'a*.txt' also unstaged abc.txt")
+	testing.expect(t, !slice.contains(staged_names(dir), "a*.txt"))
+	free_all(context.temp_allocator)
+}
+
+// Unstaging a staged rename needs both the new and the old path.
+@(test)
+test_rename_stage_unstage :: proc(t: ^testing.T) {
+	probe := run({"--version"})
+	defer run_result_free(&probe)
+	if !probe.ok { return }
+	dir, derr := os.make_directory_temp("", "gitgud-rename-*", context.allocator)
+	if derr != nil { return }
+	defer {
+		os.remove_all(dir)
+		delete(dir)
+	}
+	testing.expect(t, sh(dir, "init", "-q", "-b", "main"))
+	testing.expect(t, sh(dir, "config", "user.email", "t@example.com"))
+	testing.expect(t, sh(dir, "config", "user.name", "Test"))
+	testing.expect(t, sh(dir, "config", "commit.gpgsign", "false"))
+	_ = os.write_entire_file_from_string(fmt.tprintf("%s/old.txt", dir), "some reasonably long content\nso that git detects the rename\n")
+	testing.expect(t, sh(dir, "add", "old.txt"))
+	testing.expect(t, sh(dir, "commit", "-qm", "init"))
+	testing.expect(t, sh(dir, "mv", "old.txt", "new.txt"))
+
+	short :: proc(dir: string) -> string {
+		res := run({"status", "--short"}, dir)
+		defer run_result_free(&res)
+		return strings.clone(strings.trim_space(res.stdout), context.temp_allocator)
+	}
+	st, serr := status_load(dir)
+	testing.expect_value(t, serr, "")
+	testing.expect_value(t, len(st.entries), 1)
+	if len(st.entries) == 1 {
+		e := st.entries[0]
+		testing.expect_value(t, e.kind, Entry_Kind.Renamed)
+		testing.expect_value(t, e.path, "new.txt")
+		testing.expect_value(t, e.orig_path, "old.txt")
+	}
+	status_free(&st)
+	testing.expect_value(t, short(dir), "R  old.txt -> new.txt")
+
+	// Unstaging only the new path leaves a half-staged mess: the old path's deletion stays staged.
+	testing.expect_value(t, stage_paths({"new.txt"}, true, dir), "")
+	testing.expect_value(t, short(dir), "D  old.txt\n?? new.txt")
+	testing.expect(t, sh(dir, "reset", "-q", "--hard"))
+	_ = os.remove(fmt.tprintf("%s/new.txt", dir)) // reset leaves the untracked copy behind
+	testing.expect(t, sh(dir, "mv", "old.txt", "new.txt"))
+
+	// With both paths the rename is undone completely...
+	testing.expect_value(t, stage_paths({"new.txt", "old.txt"}, true, dir), "")
+	testing.expect_value(t, short(dir), "D old.txt\n?? new.txt")
+	// ... and both can be staged again as a rename.
+	testing.expect_value(t, stage_paths({"new.txt", "old.txt"}, false, dir), "")
+	testing.expect_value(t, short(dir), "R  old.txt -> new.txt")
+	free_all(context.temp_allocator)
+}

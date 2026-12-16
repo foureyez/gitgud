@@ -35,14 +35,17 @@ Run_Result :: struct {
 	stderr:    string,
 }
 
-// run executes `git <args...>` in `dir` ("" = current directory). Failure to
-// start git is reported as exit_code -1 with the error in stderr.
+// run executes `git --literal-pathspecs <args...>` in `dir` ("" = current
+// directory). Failure to start git is reported as exit_code -1 with the error in stderr.
 run :: proc(args: []string, dir := "", allocator := context.allocator) -> (res: Run_Result) {
 	// Heap, not temp: callers keep their own temp allocations alive across run().
-	command := make([]string, len(args) + 1)
+	// --literal-pathspecs: every path we pass is a file name, never a pattern, so a file called
+	// "a*.txt" or "[x].txt" cannot select (or stage, or unstage) other files.
+	command := make([]string, len(args) + 2)
 	defer delete(command)
 	command[0] = "git"
-	copy(command[1:], args)
+	command[1] = "--literal-pathspecs"
+	copy(command[2:], args)
 
 	state, out, errout, err := os.process_exec(os.Process_Desc{command = command, working_dir = dir}, allocator)
 	if err != nil {

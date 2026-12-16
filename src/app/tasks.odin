@@ -35,6 +35,7 @@ Job :: struct {
 	dir:       string, // repository root ("" until resolved)
 	key:       string, // detail jobs: the row key the result belongs to
 	path:      string,
+	extra_paths: []string, // Stage: more pathspecs for the same call (the old name of a rename)
 	orig_path: string,
 	ref:       string, // commit hash or stash ref
 	source:    git.Diff_Source,
@@ -79,6 +80,10 @@ job_clone :: proc(job: Job) -> Job {
 	j.dir = strings.clone(job.dir)
 	j.key = strings.clone(job.key)
 	j.path = strings.clone(job.path)
+	if len(job.extra_paths) > 0 {
+		j.extra_paths = make([]string, len(job.extra_paths))
+		for p, i in job.extra_paths { j.extra_paths[i] = strings.clone(p) }
+	}
 	j.orig_path = strings.clone(job.orig_path)
 	j.ref = strings.clone(job.ref)
 	j.subject = strings.clone(job.subject)
@@ -90,11 +95,22 @@ job_free :: proc(j: ^Job) {
 	delete(j.dir)
 	delete(j.key)
 	delete(j.path)
+	for p in j.extra_paths { delete(p) }
+	delete(j.extra_paths)
 	delete(j.orig_path)
 	delete(j.ref)
 	delete(j.subject)
 	delete(j.body)
 	j^ = {}
+}
+
+// result_discard frees a result that will not be applied (used at shutdown).
+result_discard :: proc(res: ^Result) {
+	free_payload(&res.payload)
+	delete(res.key)
+	delete(res.text)
+	delete(res.err)
+	free(res)
 }
 
 // spawn runs the job on a background thread. Never blocks the caller; the
@@ -126,7 +142,11 @@ job_worker :: proc(data: rawptr) -> rawptr {
 	case .Detail:
 		load_detail(j, res)
 	case .Stage:
-		res.err = git.stage_path(j.path, j.unstage, j.dir)
+		paths := make([dynamic]string, 0, 1 + len(j.extra_paths))
+		defer delete(paths)
+		append(&paths, j.path)
+		append(&paths, ..j.extra_paths)
+		res.err = git.stage_paths(paths[:], j.unstage, j.dir)
 	case .Checkout:
 		switch j.mode {
 		case .Switch:

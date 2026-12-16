@@ -1,5 +1,6 @@
 package app
 
+import "core:fmt"
 import "core:math"
 import "core:strings"
 import "core:testing"
@@ -165,4 +166,82 @@ test_theme_config :: proc(t: ^testing.T) {
 	defer config_destroy(&reparsed)
 	testing.expect_value(t, reparsed.theme, 0)
 	testing.expect_value(t, len(reparsed.warnings), 0)
+}
+
+@(test)
+test_config_warnings :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	good := config_parse(
+		"# comment\n\nlog_level = warn\nlog_max_size = 2048\nstatus_view = flat\nleft_width = 40\n" +
+		"pull_strategy = rebase\ntheme = nord\ncolors = 16\nkey.commit = ctrl+k\n",
+		{left_width = 38},
+	)
+	defer config_destroy(&good)
+	testing.expect_value(t, len(good.warnings), 0)
+	testing.expect_value(t, good.log_max_size, i64(2048))
+	testing.expect(t, !good.status_tree)
+
+	// Every kind of mistake is reported rather than silently ignored, and keeps the default.
+	bad := config_parse(
+		"log_level = loud\nlog_max_size = lots\nlog_max_size = -5\nstatus_view = grid\nfrobnicate = 1\n" +
+		"key.nope = x\nkey.down = n  # trailing comment\n",
+		{left_width = 38, log_max_size = 4096, status_tree = true, log_enabled = true},
+	)
+	defer config_destroy(&bad)
+	testing.expect_value(t, len(bad.warnings), 6) // key.down value is judged later, by the keymap
+	testing.expect_value(t, bad.log_max_size, i64(4096))
+	testing.expect(t, bad.status_tree)
+	for want in ([]string{"log_level = loud", "log_max_size = lots", "status_view = grid", "frobnicate: unknown setting", "key.nope: unknown action"}) {
+		found := false
+		for w in bad.warnings { if strings.contains(w, want) { found = true } }
+		testing.expect(t, found, want)
+	}
+
+	// Inline comments are not supported: the text after the value is part of it, so the keymap rejects the list.
+	km := keymap_build(bad.keys, bad.key_set)
+	defer keymap_destroy(&km)
+	testing.expect(t, len(km.warnings) == 1 && strings.contains(km.warnings[0], "key.down"))
+}
+
+README :: #load("../../README.md", string)
+
+// Every ```ini example in the README must parse cleanly, so the docs cannot
+// drift from what the config parser accepts.
+@(test)
+test_readme_config_examples :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	rest := README
+	blocks := 0
+	for {
+		start := strings.index(rest, "```ini\n")
+		if start < 0 { break }
+		rest = rest[start + len("```ini\n"):]
+		end := strings.index(rest, "```")
+		testing.expect(t, end >= 0, "unterminated ini block")
+		if end < 0 { break }
+		block := rest[:end]
+		rest = rest[end:]
+		blocks += 1
+
+		cfg := config_parse(block, {left_width = 38})
+		for w in cfg.warnings { testing.expectf(t, false, "README example: %s\n---\n%s", w, block) }
+		km := keymap_build(cfg.keys, cfg.key_set)
+		for w in km.warnings {
+			// The one expected note: the example that gives Space to `stage` takes it from `activate`.
+			testing.expectf(t, strings.contains(w, "'stage'"), "README example: %s\n---\n%s", w, block)
+		}
+		keymap_destroy(&km)
+		config_destroy(&cfg)
+	}
+	testing.expect(t, blocks >= 3, "the README documents the config file with examples")
+
+	// Every setting and action the docs name exists, and every action has a row in the table.
+	for info in KEY_INFO {
+		if info.name == "" { continue }
+		testing.expectf(t, strings.contains(README, fmt.tprintf("| `%s` |", info.name)), "action %s missing from the README table", info.name)
+	}
+	for setting in ([]string{"theme", "colors", "status_view", "left_width", "pull_strategy", "log_level", "log_max_size"}) {
+		testing.expectf(t, strings.contains(README, fmt.tprintf("| `%s` |", setting)), "setting %s missing from the README", setting)
+	}
+	for theme in THEMES { testing.expectf(t, strings.contains(README, theme.name), "theme %s missing from the README", theme.name) }
 }

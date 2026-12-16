@@ -48,6 +48,8 @@ Action :: enum {
 	Bottom,
 	Refresh,
 	Stage_All, // Status: stage everything, or unstage everything when nothing is left unstaged
+	Stage, // stage / unstage the Status selection, from any pane
+	Checkout, // check out the selected ref of the Branches pane, from any pane
 	Activate, // Space: stage / unstage (Status), check out the selected branch / tag (Branches)
 	Fold, // Status tree: fold the selected folder
 	Unfold,
@@ -259,17 +261,15 @@ set_focus :: proc(state: ^App_State, panel: Panel) {
 	}
 }
 
-// action_available says whether an action does anything in the current
-// context. The hint bar and apply_action both use it, so what is advertised
-// is exactly what works.
+// action_available says whether an action does anything right now. Almost
+// every shortcut is global (commit, stage all, push, pull, the Branches tabs,
+// fold ...) and works whichever pane has focus; only keys that act on "the
+// selection here" or move focus depend on the pane. The hint bar and
+// apply_action both use it, so what is advertised is exactly what works.
 action_available :: proc(state: ^App_State, a: Action) -> bool {
-	ctx := context_pane(state)
 	#partial switch a {
-	case .Commit, .Stage_All: return ctx == .Status
-	case .Fold, .Unfold: return ctx == .Status && state.views[.Status].tree
-	case .Push, .Pull: return ctx == .Branches || ctx == .Commits
-	case .Sub_Prev, .Sub_Next: return ctx == .Branches
-	case .Activate: return ctx == .Status || state.focus == .Branches
+	case .Fold, .Unfold: return state.views[.Status].tree // acts on the Status tree, whichever pane has focus
+	case .Activate: return context_pane(state) == .Status || state.focus == .Branches // "the selection here"
 	case .Focus_In: return state.focus != .Detail
 	case .Focus_Out: return state.focus == .Detail || state.focus == .Commits || state.maximized
 	}
@@ -599,6 +599,10 @@ apply_action :: proc(state: ^App_State, action: Action) -> (quit: bool) {
 		move(state, max(int))
 	case .Refresh:
 		refresh(state)
+	case .Stage:
+		stage_selected(state)
+	case .Checkout:
+		checkout_selected(state)
 	case .Activate:
 		activate_selected(state)
 	case .Stage_All:
@@ -699,7 +703,7 @@ refresh :: proc(state: ^App_State) {
 // unstage only if nothing below it is unstaged. The list reloads when the
 // job finishes.
 stage_selected :: proc(state: ^App_State) {
-	if state.repo != .Ready || context_pane(state) != .Status { return }
+	if state.repo != .Ready { return }
 	v := &state.views[.Status]
 	s, ok := v.source.(git.Status)
 	if !ok || len(s.entries) == 0 { return }
@@ -730,23 +734,30 @@ stage_all_unstages :: proc(s: git.Status) -> bool {
 // unstages everything when it is all staged already. The pathspec "." covers the
 // whole repository because jobs run from its root.
 stage_all :: proc(state: ^App_State) {
-	if state.repo != .Ready || context_pane(state) != .Status { return }
+	if state.repo != .Ready { return }
 	s, ok := state.views[.Status].source.(git.Status)
 	if !ok || len(s.entries) == 0 { return }
 	run_job(state, Job{kind = .Stage, view = .Status, dir = state.repo_dir, path = ".", unstage = stage_all_unstages(s)})
 }
 
 // activate_selected is the primary action (Space): in the Status pane it stages
-// or unstages the selection; in the Branches pane it checks out the selected ref: a local branch is switched
+// or unstages the selection (like the global `stage` key); in the Branches pane it
+// checks out the selected ref (like the global `checkout` key): a local branch is switched
 // to, a tag is checked out detached, and a remote branch asks first whether
 // to create a local tracking branch.
 activate_selected :: proc(state: ^App_State) {
 	if state.repo != .Ready { return }
 	if context_pane(state) == .Status {
 		stage_selected(state)
-		return
+	} else if state.focus == .Branches {
+		checkout_selected(state)
 	}
-	if state.focus != .Branches { return }
+}
+
+// checkout_selected checks out the selection of the Branches pane (whatever
+// tab it shows): see activate_selected for what each kind of ref does.
+checkout_selected :: proc(state: ^App_State) {
+	if state.repo != .Ready { return }
 	v := &state.views[ref_view_id(state)]
 	refs, ok := v.source.(git.Ref_List)
 	sel := view_selected_src(v)
@@ -799,7 +810,7 @@ local_branch_exists :: proc(refs: git.Ref_List, name: string) -> bool {
 
 // open_commit_form shows the commit overlay (Status tab, something staged).
 open_commit_form :: proc(state: ^App_State) {
-	if state.repo != .Ready || context_pane(state) != .Status { return }
+	if state.repo != .Ready { return }
 	status, ok := state.views[.Status].source.(git.Status)
 	if !ok { return }
 	staged := false
@@ -867,7 +878,6 @@ submit_commit :: proc(state: ^App_State) {
 @(private = "file")
 remote_op :: proc(state: ^App_State, kind: Task_Kind) {
 	if state.repo != .Ready { return }
-	if p := context_pane(state); p != .Branches && p != .Commits { return }
 	if state.remote_busy {
 		state_set_status(state, "A push / pull is already running")
 		return

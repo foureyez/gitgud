@@ -99,6 +99,7 @@ test_keymap_defaults :: proc(t: ^testing.T) {
 		{{key = .Char, char = ' '}, .Activate},
 		{{key = .Left}, .Fold}, {{key = .Right}, .Unfold},
 		{{key = .Char, char = 'a'}, .Stage_All},
+		{{key = .Char, char = 's'}, .Stage}, {{key = .Char, char = 'o'}, .Checkout},
 	}) {
 		got, found := tui.binding_find(km.bindings, c.key)
 		testing.expect(t, found && got == c.want, key_display(c.key))
@@ -355,53 +356,78 @@ test_zoom :: proc(t: ^testing.T) {
 }
 
 @(test)
-test_action_context :: proc(t: ^testing.T) {
+test_global_actions :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
 	state := app_init()
 	defer app_destroy(&state)
 	state.views[.Status].tree = true
 
-	// Status: stage / commit / fold apply; push, pull and the refs tab do not.
-	for a in ([]Action{.Commit, .Stage_All, .Activate, .Fold, .Unfold}) { testing.expect(t, action_available(&state, a)) }
-	for a in ([]Action{.Push, .Pull, .Sub_Next}) { testing.expect(t, !action_available(&state, a)) }
-	testing.expect(t, !action_available(&state, .Focus_Out))
+	// These work from every pane (and from the diff): nothing about them depends on focus.
+	global := []Action{.Commit, .Stage_All, .Push, .Pull, .Sub_Prev, .Sub_Next, .Stage, .Checkout, .Fold, .Unfold, .Refresh, .Zoom, .Maximize, .Help, .Quit}
+	for focus in ([]Panel{.Status, .Branches, .Commits, .Stash, .Detail}) {
+		set_focus(&state, focus)
+		for a in global {
+			testing.expectf(t, action_available(&state, a), "%v unavailable with focus on %v", a, focus)
+		}
+	}
 
-	// Branches: the opposite, and Space (checkout) needs the Branches pane itself.
+	// Fold keys need a tree to act on.
+	state.views[.Status].tree = false
+	testing.expect(t, !action_available(&state, .Fold) && !action_available(&state, .Unfold))
+	state.views[.Status].tree = true
+
+	// Only "the selection here" and focus movement depend on where focus is.
+	set_focus(&state, .Status)
+	testing.expect(t, action_available(&state, .Activate)) // Space stages in the Status pane
 	set_focus(&state, .Branches)
-	for a in ([]Action{.Push, .Pull, .Sub_Next, .Activate}) { testing.expect(t, action_available(&state, a)) }
-	for a in ([]Action{.Commit, .Stage_All, .Fold}) { testing.expect(t, !action_available(&state, a)) }
+	testing.expect(t, action_available(&state, .Activate)) // ... and checks out in Branches
 	set_focus(&state, .Commits)
-	testing.expect(t, action_available(&state, .Push))
 	testing.expect(t, !action_available(&state, .Activate)) // commits have no primary action yet
 	testing.expect(t, action_available(&state, .Focus_Out))
-
-	// In the diff, the context is the list it belongs to.
 	set_focus(&state, .Stash)
+	testing.expect(t, !action_available(&state, .Activate))
+	testing.expect(t, !action_available(&state, .Focus_Out))
 	apply_action(&state, .Focus_In)
 	testing.expect_value(t, context_pane(&state), Panel.Stash)
-	testing.expect(t, !action_available(&state, .Commit))
-	testing.expect(t, !action_available(&state, .Focus_In))
+	testing.expect(t, !action_available(&state, .Focus_In)) // already in the diff
 	set_focus(&state, .Status)
 	apply_action(&state, .Focus_In)
-	testing.expect(t, action_available(&state, .Activate)) // Space still stages while reading the diff
+	testing.expect(t, action_available(&state, .Activate)) // Space still stages while reading a change's diff
+}
 
-	// The Local / Remote / Tags tabs of the Branches pane cycle in both directions.
-	set_focus(&state, .Branches)
+@(test)
+test_refs_tabs_from_any_pane :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	state := app_init()
+	defer app_destroy(&state)
+
+	// [ and ] switch the Branches pane's tab without moving focus there.
+	set_focus(&state, .Status)
 	testing.expect_value(t, ref_view_id(&state), View_Id.Local)
 	apply_action(&state, .Sub_Next)
 	testing.expect_value(t, ref_view_id(&state), View_Id.Remote)
-	testing.expect_value(t, pane_view_id(&state, .Branches), View_Id.Remote)
+	testing.expect_value(t, state.focus, Panel.Status)
+	set_focus(&state, .Stash)
 	apply_action(&state, .Sub_Next)
 	testing.expect_value(t, ref_view_id(&state), View_Id.Tags)
 	apply_action(&state, .Sub_Next) // wraps
 	testing.expect_value(t, ref_view_id(&state), View_Id.Local)
 	apply_action(&state, .Sub_Prev) // wraps backwards
 	testing.expect_value(t, ref_view_id(&state), View_Id.Tags)
+	set_focus(&state, .Commits)
 	apply_action(&state, .Sub_Prev)
 	testing.expect_value(t, ref_view_id(&state), View_Id.Remote)
-	testing.expect(t, action_available(&state, .Sub_Next))
-	set_focus(&state, .Status)
-	testing.expect(t, !action_available(&state, .Sub_Next)) // only in the Branches pane
+	testing.expect_value(t, state.focus, Panel.Commits)
+	// The pane shows the new tab whether or not it has focus.
+	testing.expect_value(t, pane_view_id(&state, .Branches), View_Id.Remote)
+
+	// Before a repository is open the git actions are harmless no-ops from any pane.
+	for focus in ([]Panel{.Status, .Branches, .Commits, .Stash, .Detail}) {
+		set_focus(&state, focus)
+		for a in ([]Action{.Commit, .Stage_All, .Push, .Pull, .Stage, .Checkout, .Activate}) { apply_action(&state, a) }
+		testing.expect_value(t, len(state.activity), 0)
+		testing.expect_value(t, state.modal.kind, Modal_Kind.None)
+	}
 }
 
 @(test)
@@ -425,13 +451,16 @@ test_fold_unfold_keys :: proc(t: ^testing.T) {
 	testing.expect_value(t, len(status.items), total)
 	testing.expect(t, folded < total)
 
-	// On a file row, fold keys do nothing; neither do they in other panes.
+	// On a file row, fold keys do nothing; from another pane they act on the Status tree.
 	status.list_state.selected = 2
 	apply_action(&state, .Fold)
 	testing.expect_value(t, len(status.items), total)
 	status.list_state.selected = 0
 	set_focus(&state, .Branches)
 	apply_action(&state, .Fold)
+	testing.expect(t, len(status.items) < total)
+	set_focus(&state, .Stash)
+	apply_action(&state, .Unfold)
 	testing.expect_value(t, len(status.items), total)
 }
 

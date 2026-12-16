@@ -264,10 +264,14 @@ view, and a sequence number drops results for a ref you already moved off.
   (`paint_refs_title`): "Branches · Tags" with the active tab highlighted, which costs no row.
   `layout_refs_title` records each label's rect so a click switches it.
 - **Zoom.** `z` gives the whole content area to the diff (`state.zoom`); focusing any list leaves it.
-- **One availability test.** `action_available(state, action)` decides whether an action does
-  anything in the current context (e.g. commit only with Status in context, push / pull with
-  Branches or Commits). `apply_action` returns early when it is false and the hint bar filters
-  by the same function, so what is advertised is exactly what works.
+- **Global shortcuts, one availability test.** Nearly every key works whichever pane has focus:
+  commit, stage all, push, pull, the Local / Remote / Tags tabs, fold / unfold, refresh, zoom,
+  maximize, and `stage` / `checkout`, which are the pane-independent forms of what `Space` does.
+  Their handlers act on the view they belong to (the Status list, the Branches pane's current
+  tab) and never look at focus. Only keys that mean "the selection here" (`Space`) or move focus
+  depend on the pane. `action_available(state, action)` is the single place that says so:
+  `apply_action` returns early when it is false and the hint bar filters by the same function, so
+  what is advertised is exactly what works.
 
 The `tui` list widget can also hold section headings: `List_Item`s with `kind = .Header` / `.Rule`
 are drawn but never selectable, skipped by

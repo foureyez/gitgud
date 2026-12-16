@@ -155,11 +155,14 @@ config_parse :: proc(text: string, base: Config) -> Config {
 				cfg.log_enabled = true
 			} else if strings.equal_fold(value, "off") {
 				cfg.log_enabled = false
+			} else {
+				append(&cfg.warnings, fmt.aprintf("log_level = %s: expected off, debug, info, warn or error", value))
 			}
 		} else if key == "status_view" {
 			switch {
 			case strings.equal_fold(value, "tree"): cfg.status_tree = true
 			case strings.equal_fold(value, "flat"): cfg.status_tree = false
+			case: append(&cfg.warnings, fmt.aprintf("status_view = %s: expected tree or flat", value))
 			}
 		} else if key == "left_width" {
 			n, ok := strconv.parse_int(value, 10)
@@ -198,7 +201,11 @@ config_parse :: proc(text: string, base: Config) -> Config {
 		} else if key == "log_max_size" {
 			if size, ok := strconv.parse_int(value, 10); ok && size > 0 {
 				cfg.log_max_size = i64(size)
+			} else {
+				append(&cfg.warnings, fmt.aprintf("log_max_size = %s: expected a number of bytes greater than 0", value))
 			}
+		} else {
+			append(&cfg.warnings, fmt.aprintf("%s: unknown setting", key))
 		}
 	}
 	return cfg

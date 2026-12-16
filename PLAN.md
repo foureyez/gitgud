@@ -225,7 +225,7 @@ The UI is a single screen inspired by lazygit: four lists stacked on the left (1
 
 Status pane: `status_view = tree|flat` in config; in tree view `Space` on a folder stages/unstages everything inside it and `←`/`→` fold it.
 
-Keys: `1`-`4` panes, `Tab`/`Shift+Tab` next/previous list, `Enter`/`Esc` focus in/out, `[`/`]` Local/Remote/Tags tabs, `.` maximize list, `z` zoom, `Space` act (stage / checkout), `a` stage all, `j/k` move, `r` refresh all, `?` help.
+Keys: `1`-`4` panes, `Tab`/`Shift+Tab` next/previous list, `Enter`/`Esc` focus in/out, `[`/`]` Local/Remote/Tags tabs, `.` maximize list, `z` zoom, `Space` act on the selection here (stage / checkout; also global `s` / `o`), `a` stage all, `j/k` move, `r` refresh all, `?` help.
 
 Commit (`c`, form with subject + description), push (`P`) and pull (`p`, `pull_strategy`) run as background jobs, and every key is remappable via `key.<action>` config lines.
 

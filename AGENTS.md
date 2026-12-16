@@ -106,8 +106,12 @@ bash build.sh bench                                      # perf regression check
   and worker entry points reset it.
 - Never run interactive child processes: git must not prompt (see `git.init`: no terminal prompt,
   ssh `BatchMode`). Commit hooks that read the terminal will hang the commit.
-- Whether a key does anything is decided in one place, `action_available`; add new context rules
-  there (the hint bar uses it too) instead of guarding inside handlers only.
+- Shortcuts are global by default: a handler acts on the view it belongs to and must not check which pane
+  has focus. If an action truly depends on focus, say so in `action_available` (the hint bar uses it too)
+  rather than guarding inside the handler.
+- User-facing docs live in README.md (Installation, Getting Started, Configuration). `test_readme_config_examples`
+  parses every ```ini example there and checks that every action, setting and theme is documented, so update the
+  README when you add one.
 - Colours: never hard-code `.Cyan` / RGB values in app code. Use the roles in `S` (`app/theme.odin`); a new
   role means a new field in `Theme` and `Styles` plus an entry in every theme. Widgets in `src/tui` take their
   colours as parameters or use nil (the base style fills them in).

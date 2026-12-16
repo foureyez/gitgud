@@ -5,8 +5,8 @@ inspired by [gitui](https://github.com/gitui-org/gitui).
 
 ## Status
 
-**Phase 1 complete** — TUI library (`src/tui/`) is fully implemented and stable.
-Git integration and the full app are planned for Phase 2.
+**Phases 1 and 2 complete** — TUI library (`src/tui/`) and a read-mostly git client (`src/git/`, `src/app/`).
+Phase 2 adds real git data (status, log, files, stashes) loaded asynchronously via the `git` executable, so `git` must be on your `PATH`.
 
 See [PLAN.md](PLAN.md) for the full roadmap and [ARCHITECTURE.md](ARCHITECTURE.md)
 for the system design.
@@ -22,7 +22,7 @@ bash build.sh profile    # optimised + Spall tracing (see Profiling)
 build.bat [release]      # Windows (Windows 10 1809+ / Windows Terminal)
 build\gitgud.exe
 
-odin test src/tui    # unit tests
+odin test src/tui    # unit tests (also: src/git, src/app)
 ```
 
 Requires [Odin](https://odin-lang.org/) in `$PATH` (or point to it via `ODIN=/path/to/odin bash build.sh`).
@@ -39,16 +39,19 @@ Requires [Odin](https://odin-lang.org/) in `$PATH` (or point to it via `ODIN=/pa
 
 The Odin version used by CI is pinned in [`.github/actions/setup-odin`](.github/actions/setup-odin/action.yml).
 
-## Keybinds (Phase 1 demo)
+## Keybinds
 
 | Key         | Action                      |
 |-------------|-----------------------------|
-| `1` – `4`   | Switch tab                  |
-| `Tab`       | Toggle focus (Files ↔ Diff) |
+| `1` – `3`   | Switch tab (Status, Branches, Stash) |
+| `[` / `]`   | Branches tab: refs pane Branches ↔ Tags |
+| `Enter`     | Branches tab: switch to a local branch, check out a tag (detached), or create a tracking branch from a remote one (asks first) |
+| `Tab`       | Cycle focus (list → commits → detail on Branches; list ↔ detail elsewhere) |
+| `Space`     | Stage / unstage the selected change (Status tab) |
 | `j` / `↓`  | Move down / scroll diff     |
 | `k` / `↑`  | Move up / scroll diff       |
 | `PgUp` / `PgDn`, `g` / `G` | Page, top / bottom |
-| `r`         | Refresh git status in the background |
+| `r`         | Reload the active tab (runs git in the background) |
 | `?`         | Keybinding help popup       |
 | `Ctrl+Z`    | Suspend to the shell        |
 | `q` / `Ctrl+C` | Quit                     |
@@ -112,5 +115,5 @@ created on first run:
 | Phase | Goal | Status |
 |-------|------|--------|
 | **1** | Stable TUI library with all core widgets | ✅ Complete |
-| **2** | Git integration via libgit2 (status, diff, log, branch, stash) | 🔲 Planned |
+| **2** | Git integration via the git CLI, async (status, diff, branches, tags, log, stash, stage/unstage, checkout) | ✅ Complete |
 | **3** | Performance — async git ops, inotify refresh, arena allocators | 🔲 Planned |

@@ -5,7 +5,7 @@ Odin git TUI. See PLAN.md (roadmap) and ARCHITECTURE.md (design).
 ## Verify changes
 
 ```bash
-odin test src/tui -vet                                   # unit tests
+odin test src/tui -vet                                   # unit tests (also src/git, src/app)
 for t in linux_amd64 darwin_arm64 windows_amd64; do      # every platform must compile
   odin check src -vet -target:$t
   odin check src -vet -target:$t -define:PROFILE=true -define:PROFILE_AUTO=true
@@ -23,6 +23,16 @@ bash build.sh bench                                      # perf regression check
 - `python3 tools/spall_summary.py <trace>` — per-scope calls / total / self time.
 - Add `prof.scope(#procedure)` at the top of new render/hot-path procs; it compiles out
   unless `-define:PROFILE=true`. Avoid `PROFILE_AUTO` on long runs (GBs of trace).
+
+## Memory checking
+
+- `bash build.sh` (debug, `-debug`) wraps `context.allocator` in a `mem.Tracking_Allocator`
+  (`src/main.odin`). On exit, after the terminal is restored, leaks and bad frees are
+  printed to stderr with source locations and the process exits 1. Release builds have
+  no tracking. Worker threads use the same allocator (the tracker is mutex-guarded).
+- Check a session: `./build/gitgud 2>leaks.txt`, use the app, quit, read `leaks.txt`.
+- `runtime.heap_allocator()` allocations (event queue, task structs) bypass the tracker.
+- Panics and `os.exit` skip the report.
 
 ## Logging & config
 
@@ -76,3 +86,10 @@ bash build.sh bench                                      # perf regression check
   can't call procs at package scope — use struct literals (`{key = .Char, char = 'x'}`).
 - Stateful widgets take app-owned state (`List_State`, `Tabs_State`); paragraphs take
   `paragraph_index` output — index once at load, never per frame.
+- UI panes: a pane is a `View_Id` list plus a rect in `Frame`; add keys as `Binding`s and use
+  `Modal` (confirm / message) for prompts and long errors instead of the one-line status bar.
+- Git: all git access goes through `src/git` (CLI runner + pure parsers); never call
+  `git` from the UI thread. Add new reads as a `Job` kind in `app/tasks.odin` and handle
+  the `Result` in `state.odin`. Parser tests use canned porcelain text; keep a real-repo
+  test for anything touching `run`. Porcelain paths are repo-root relative, so jobs run
+  with `dir = state.repo_dir`.

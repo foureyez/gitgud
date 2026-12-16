@@ -11,7 +11,7 @@ dependencies:
 ├─────────────────────────────────────────────────┤
 │                   src/app/                      │  App: state, keys, render, loop ✅
 ├─────────────────────────────────────────────────┤
-│                   src/git/                      │  Phase 2 – Git layer
+│                   src/git/                      │  Git CLI runner + parsers ✅
 ├─────────────────────────────────────────────────┤
 │                   src/tui/                      │  Phase 1 – TUI library ✅
 ├─────────────────────────────────────────────────┤
@@ -175,56 +175,78 @@ once per frame.
 
 ---
 
-## Layer 2 — Git Integration (`src/git/`, `package git`)  *(Phase 2)*
+## Layer 2 — Git Integration (`src/git/`, `package git`)
 
-Thin Odin bindings over **libgit2**, covering only what gitgud needs.
+A blocking runner around the `git` executable plus **pure parsers** for its
+machine-readable output. No UI, no threads: callers run it on workers.
 
 ```
 src/git/
-├── repo.odin      Repo_Handle, open/discover, HEAD, dirty check
-├── status.odin    File_Status list (staged + unstaged deltas)
-├── diff.odin      Diff_Line list for a single file
-├── log.odin       Commit list via revwalk
-├── branch.odin    Branch list, checkout, create, rename, delete
-└── stash.odin     Stash list, save, pop, apply, drop
+├── run.odin      init (GIT_OPTIONAL_LOCKS=0, GIT_TERMINAL_PROMPT=0, LC_ALL=C), run, repo_root
+├── status.odin   porcelain v2 -z parser → Status / Entry (staged x, unstaged y)
+├── diff.odin     diff_load (HEAD / untracked / show / stash), stage_path
+├── log.odin      log -z --format → Commit_List
+├── stash.odin    stash list → Stash_List
+├── refs.odin     for-each-ref → Ref_List (local then remote branches; tags)
+├── checkout.odin switch branch / detach on a tag / create a tracking branch
+└── git_test.odin canned-output parser tests + a real temp-repo test
 ```
 
-**libgit2 binding strategy:** declare only the C functions actually called
-using Odin `foreign` blocks. No auto-generated bindings. Types are mapped
-to Odin structs where possible; opaque C handles are wrapped in `distinct
-rawptr` to prevent accidental misuse.
+**Why the CLI, not libgit2:** see PLAN.md (lazygit, GitHub Desktop, Atom, VS
+Code, Magit and tig all shell out; libgit2 lags git, lacks hooks/rebase, needs a
+C dependency, and is slower for `status`). Parsed structs own one `raw` string
+that every field slices into, so a load is two allocations plus the entry slice.
 
----
+**Async data flow.** The UI thread never runs git:
+
+```
+event burst ──► handle_event ──► app_tick ──► spawn(Job) ──► tui.run_task worker
+                                                  git run + parse + colour + index
+UI thread ◄── Custom_Event{Result} ◄── post_event ◄──────────┘
+handle_custom: apply_list / apply_detail (drops results whose seq is stale)
+```
+
+Three tabs (Status, Branches, Stash) map onto five data views (`View_Id`).
+The Branches tab is a three-pane screen: the refs list (top-left, with a
+Branches | Tags sub-tab bar), the commits of the *selected ref* (bottom-left)
+and the diff of the selected commit (right). `app_tick` retargets the Commits
+view whenever the ref selection changes (`retarget_commits`): it resets the view,
+and a sequence number drops results for a ref you already moved off.
+`list_view_id` / `detail_view_id` say which view each pane shows, so `j/k`,
+the wheel and rendering all go through them.
+
+`Enter` runs a `Checkout` job: local branch → switch, tag → `checkout --detach`,
+remote branch → a confirmation `Modal` first (create a tracking branch, or switch
+if the local one exists). A failed checkout opens a message modal with git's own
+text; success reloads every loaded view. Modals take all keys while open (their
+own binding tables) and are painted last.
+
+`app_tick` runs after every burst: it resolves the repo root once, lazily loads
+the active tab, and requests the detail for the selected row only when its key
+changed, so holding `j` costs one detail load per burst. Rows keep their selection
+across reloads by key (`path|XY`, hash, full ref name).
 
 ## Layer 3 — App Wiring (`src/app/`, `package app`)
 
-`src/main.odin` only calls `app.run()`. Current files (Phase 1, mock data):
+`src/main.odin` only calls `app.run()`. Files:
 
 ```
 src/app/
-├── app.odin            run(): logging + profiler init, terminal setup, main loop
-├── state.odin          App_State, state_init, handle_key
-├── render.odin         Colour palette, render(state, buf), status bar
+├── app.odin            run(): logging + profiler + git init, terminal setup, main loop
+├── state.odin          App_State, bindings, app_tick, event/result handlers
+├── views.odin          Tab, Ref_Tab, View_Id, View (rows, selection, detail), row building
+├── tasks.odin          Job / Result, spawn, git workers
+├── diffcolor.odin      diff line styling
+├── render.odin         Colour palette, compute_frame + render_frame, status bar
 ├── config.odin         Config struct, `key = value` parser for <config_dir>/config
 ├── logging.odin        logging_init/shutdown: file logger on <config_dir>/gitgud.log
 ├── paths_posix.odin    config_dir(): $XDG_CONFIG_HOME/gitgud or ~/.config/gitgud
 ├── paths_windows.odin  config_dir(): %APPDATA%\gitgud
-└── mock.odin           Phase 1 mock file list + diff (replaced in Phase 2)
+└── app_test.odin       colorizer, age formatting, selection-across-reload tests
 ```
 
-Planned for Phase 2:
 
-```
-src/app/
-├── keybinds.odin    Key → Action map (configurable, vim-optional)
-└── tabs/
-    ├── status.odin  Status tab: file list + diff
-    ├── log.odin     Log tab: commit list + detail
-    ├── files.odin   Files tab: tree browser
-    └── stash.odin   Stashing tab: stash list + diff
-```
-
-`render` and `state_init` are public so `src/bench` can render real frames
+`render`, `app_init` and `state_set_diff` are public so `src/bench` can render real frames
 off-screen.
 
 ### Main loop contract
@@ -236,8 +258,9 @@ loop:
   free_all(context.temp_allocator)
   ev := poll_event(&term, -1)    // blocks until input / posted event / resize
   while ev != nil:               // drain the burst, then repaint once
-    handle_event(&state, ev)     // (state, event) → state'; may git_spawn(...)
+    handle_event(&state, ev)     // (state, event) → state'
     ev = poll_event(&term, 0)
+  app_tick(&state)               // start the async loads the new state calls for
   goto loop
 ```
 
@@ -307,10 +330,10 @@ bench/
 
 app/
     ├── tui, prof
-    └── git  (Phase 2)
+    └── git
 
 git/
-    └── libgit2 (C FFI: system:git2 / git2.lib)
+    └── core:os (process_exec), core:strings, core:strconv   (+ the `git` executable at runtime)
 
 tui/
     ├── prof (no-op unless -define:PROFILE=true)

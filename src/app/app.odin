@@ -2,6 +2,7 @@ package app
 
 import "core:log"
 
+import "../git"
 import "../prof"
 import "../tui"
 
@@ -24,11 +25,15 @@ run :: proc() {
 	prof.init(TRACE_FILE)
 	defer prof.shutdown()
 
+	git.init()
+
 	term := tui.init()
 	defer tui.destroy(&term)
 
 	app_state := app_init()
 	defer app_destroy(&app_state)
+
+	app_tick(&app_state) // starts the first async loads
 
 	// Redraw only when something happened; between events the loop blocks in
 	// poll_event (no idle repaints). Posted events and SIGWINCH wake it.
@@ -51,5 +56,6 @@ run :: proc() {
 			}
 			ev = tui.poll_event(&term, 0)
 		}
+		app_tick(&app_state) // start loads the new state calls for (coalesced per burst)
 	}
 }

@@ -23,8 +23,14 @@ jobs:
 
       - uses: ./.github/actions/setup-odin
 
-      - name: Unit tests
+      - name: Unit tests (tui)
         run: odin test src/tui -vet -define:ODIN_TEST_FANCY=false
+
+      - name: Unit tests (git)
+        run: odin test src/git -vet -define:ODIN_TEST_FANCY=false
+
+      - name: Unit tests (app)
+        run: odin test src/app -vet -define:ODIN_TEST_FANCY=false
 
       # Catches platform-specific compile errors without macOS/Windows runners.
       - name: Compile check (Linux / macOS / Windows, with and without profiling)

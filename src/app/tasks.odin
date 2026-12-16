@@ -1,76 +1,167 @@
 package app
 
 import "core:fmt"
-import "core:os"
 import "core:strings"
 
+import "../git"
 import "../tui"
 
-// Task_Kind tags Custom_Events posted by background workers. Add one per
-// kind of async job; the handler in handle_custom switches on it.
+// Task_Kind tags Custom_Events posted by background workers.
 Task_Kind :: enum int {
 	None,
-	Git_Status,
+	Root, // resolve the repository top-level directory
+	List, // load a view's list (status / branches / tags / commits / stashes)
+	Detail, // load the detail text for the selected row
+	Stage, // stage or unstage one path
+	Checkout, // switch branch / check out a tag / create a tracking branch
 }
 
-// Git_Result is the outcome of a background git command. The UI thread owns
-// it after receiving the event and must call git_result_free.
-Git_Result :: struct {
+// Checkout_Mode selects how a Checkout job moves HEAD.
+Checkout_Mode :: enum {
+	Switch, // existing local branch: path = name
+	Detach, // tag: path = full ref, key = display name
+	Track, // new local branch: path = local name, ref = remote ("origin/x")
+}
+
+// Job describes one background git task. spawn clones every string, so
+// callers may pass temporary strings.
+Job :: struct {
 	kind:      Task_Kind,
-	ok:        bool, // process ran and exited 0
-	exit_code: int,
-	stdout:    string,
-	stderr:    string,
+	view:      View_Id,
+	seq:       int, // detail jobs: matches View.detail_seq
+	dir:       string, // repository root ("" until resolved)
+	key:       string, // detail jobs: the row key the result belongs to
+	path:      string,
+	orig_path: string,
+	ref:       string, // commit hash or stash ref
+	source:    git.Diff_Source,
+	unstage:   bool,
+	mode:      Checkout_Mode,
+}
+
+// Detail is a finished, indexed detail view built off the UI thread.
+Detail :: struct {
+	text:  string,
+	lines: tui.Paragraph_Lines,
+}
+
+Payload :: union {
+	git.Status,
+	git.Commit_List,
+	git.Stash_List,
+	git.Ref_List,
+	Detail,
+}
+
+// Result is posted back as Custom_Event{kind, ^Result}; the UI thread owns it.
+Result :: struct {
+	kind:    Task_Kind,
+	view:    View_Id,
+	seq:     int,
+	key:     string,
+	text:    string, // Root: the repository directory
+	err:     string, // non-empty when the job failed
+	payload: Payload,
+}
+
+MAX_DETAIL_BYTES :: 16 << 20 // diffs beyond this are truncated for display
+LOG_LIMIT :: 300
+
+// job_clone returns a copy of job that owns its strings; free with job_free.
+job_clone :: proc(job: Job) -> Job {
+	j := job
+	j.dir = strings.clone(job.dir)
+	j.key = strings.clone(job.key)
+	j.path = strings.clone(job.path)
+	j.orig_path = strings.clone(job.orig_path)
+	j.ref = strings.clone(job.ref)
+	return j
+}
+
+job_free :: proc(j: ^Job) {
+	delete(j.dir)
+	delete(j.key)
+	delete(j.path)
+	delete(j.orig_path)
+	delete(j.ref)
+	j^ = {}
+}
+
+// spawn runs the job on a background thread. Never blocks the caller; the
+// job's strings are copied, so callers may pass temporary strings.
+spawn :: proc(job: Job) {
+	j := new(Job)
+	j^ = job_clone(job)
+	tui.run_task(int(job.kind), j, job_worker)
 }
 
 @(private = "file")
-Git_Job :: struct {
-	kind: Task_Kind,
-	args: []string, // owned copy
-	dir:  string,
-}
-
-// git_spawn runs `git <args...>` on a background thread; the UI never blocks.
-// The result arrives as tui.Custom_Event{kind, ^Git_Result}.
-git_spawn :: proc(kind: Task_Kind, args: ..string) {
-	job := new(Git_Job)
-	job.kind = kind
-	job.args = make([]string, len(args))
-	for a, i in args { job.args[i] = strings.clone(a) }
-	tui.run_task(int(kind), job, git_worker)
-}
-
-@(private = "file")
-git_worker :: proc(data: rawptr) -> rawptr {
-	job := cast(^Git_Job)data
+job_worker :: proc(data: rawptr) -> rawptr {
+	j := cast(^Job)data
 	defer {
-		for a in job.args { delete(a) }
-		delete(job.args)
-		free(job)
+		job_free(j)
+		free(j)
 	}
 
-	command := make([]string, len(job.args) + 1, context.temp_allocator)
-	command[0] = "git"
-	copy(command[1:], job.args)
-	defer free_all(context.temp_allocator)
+	res := new(Result)
+	res.kind, res.view, res.seq = j.kind, j.view, j.seq
+	res.key = strings.clone(j.key)
 
-	res := new(Git_Result)
-	res.kind = job.kind
-	state, out, errout, err := os.process_exec(os.Process_Desc{command = command}, context.allocator)
-	if err != nil {
-		res.stderr = fmt.aprintf("failed to run git: %v", err)
-		res.exit_code = -1
-		return res
+	switch j.kind {
+	case .None:
+	case .Root:
+		res.text, res.err = git.repo_root("")
+	case .List:
+		load_list(j, res)
+	case .Detail:
+		load_detail(j, res)
+	case .Stage:
+		res.err = git.stage_path(j.path, j.unstage, j.dir)
+	case .Checkout:
+		switch j.mode {
+		case .Switch:
+			res.err = git.checkout_branch(j.path, j.dir)
+			res.text = fmt.aprintf("Switched to branch '%s'", j.path)
+		case .Detach:
+			res.err = git.checkout_detached(j.path, j.dir)
+			res.text = fmt.aprintf("HEAD detached at %s", j.key)
+		case .Track:
+			res.err = git.checkout_track(j.path, j.ref, j.dir)
+			res.text = fmt.aprintf("Created '%s' tracking '%s'", j.path, j.ref)
+		}
 	}
-	res.ok = state.success
-	res.exit_code = state.exit_code
-	res.stdout = string(out)
-	res.stderr = string(errout)
 	return res
 }
 
-git_result_free :: proc(r: ^Git_Result) {
-	delete(r.stdout)
-	delete(r.stderr)
-	free(r)
+@(private = "file")
+load_list :: proc(j: ^Job, res: ^Result) {
+	switch j.view {
+	case .Status:
+		s, err := git.status_load(j.dir)
+		res.payload, res.err = s, err
+	case .Branches:
+		r, err := git.refs_load(.Branches, j.dir)
+		res.payload, res.err = r, err
+	case .Tags:
+		r, err := git.refs_load(.Tag, j.dir)
+		res.payload, res.err = r, err
+	case .Commits:
+		l, err := git.log_load(LOG_LIMIT, j.ref, j.dir)
+		res.payload, res.err = l, err
+	case .Stashes:
+		s, err := git.stash_load(j.dir)
+		res.payload, res.err = s, err
+	}
+}
+
+@(private = "file")
+load_detail :: proc(j: ^Job, res: ^Result) {
+	text, err := git.diff_load(j.source, j.path, j.orig_path, j.ref, j.dir)
+	if err != "" {
+		text = err // show the git error where the diff would be
+	}
+	shown := text[:min(len(text), MAX_DETAIL_BYTES)]
+	spans := colorize_diff(shown)
+	defer delete(spans)
+	res.payload = Detail{text = text, lines = tui.paragraph_index(spans)}
 }

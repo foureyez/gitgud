@@ -49,8 +49,14 @@ jobs:
 
       - uses: ./.github/actions/setup-odin
 
-      - name: Unit tests
+      - name: Unit tests (tui)
         run: odin test src/tui -vet -define:ODIN_TEST_FANCY=false
+
+      - name: Unit tests (git)
+        run: odin test src/git -vet -define:ODIN_TEST_FANCY=false
+
+      - name: Unit tests (app)
+        run: odin test src/app -vet -define:ODIN_TEST_FANCY=false
 
       - name: Build (Linux / macOS)
         if: runner.os != 'Windows'

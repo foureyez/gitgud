@@ -102,7 +102,10 @@ Event :: union {
 // parse_event decodes the first event in `data` and returns it together with
 // the number of bytes consumed, so one read containing several keys (fast
 // typing, paste, key repeat) yields several events. The event is nil for
-// unrecognised sequences, which are still consumed.
+// unrecognised sequences, which are still consumed. A consumed count of 0
+// means the data is an incomplete prefix of an event (e.g. a multi-byte rune
+// or CSI sequence split across reads): keep the bytes and parse again once
+// more input arrives.
 parse_event :: proc(data: []byte) -> (Event, int) {
 	if len(data) == 0 { return nil, 0 }
 
@@ -114,6 +117,7 @@ parse_event :: proc(data: []byte) -> (Event, int) {
 		case '[':
 			if len(data) > 2 {
 				ev, n := parse_csi(data[2:])
+				if n == 0 { return nil, 0 }
 				return ev, n + 2
 			}
 		case 'O':
@@ -121,6 +125,7 @@ parse_event :: proc(data: []byte) -> (Event, int) {
 		}
 		// Alt + key: parse the rest and tag it with Alt.
 		inner, n := parse_event(data[1:])
+		if n == 0 { return nil, 0 }
 		if ke, ok := inner.(Key_Event); ok {
 			ke.mods += {.Alt}
 			return ke, n + 1
@@ -137,6 +142,9 @@ parse_event :: proc(data: []byte) -> (Event, int) {
 		return Key_Event{key = .Char, char = rune('a' + b - 1), mods = {.Ctrl}}, 1
 	}
 
+	if b >= 0xc2 && b <= 0xf4 && len(data) < 4 && !utf8.full_rune(data) {
+		return nil, 0 // lead byte of a rune split across reads: wait for the rest
+	}
 	ch, n := utf8.decode_rune(data)
 	if ch == utf8.RUNE_ERROR { return nil, 1 }
 	return Key_Event{key = .Char, char = ch}, n
@@ -154,12 +162,16 @@ parse_csi :: proc(data: []byte) -> (Event, int) {
 			if idx < len(params) { params[idx] = params[idx] * 10 + int(b - '0') }
 		case ';':
 			idx += 1
+		case 0x20 ..= 0x2f, 0x3a, 0x3c ..= 0x3f:
+			// Intermediate bytes and private markers (? > = <): ignored.
 		case 0x40 ..= 0x7e:
 			if b == '~' { return tilde_key(params[0], params[1]), i + 1 }
 			return csi_key(b, params[1]), i + 1
+		case:
+			return nil, i + 1 // byte outside the CSI grammar: malformed
 		}
 	}
-	return nil, len(data) // unterminated sequence
+	return nil, 0 // unterminated so far; may complete with more input
 }
 
 // decode_mods converts an xterm modifier parameter (1 + bitmask) to Modifier_Keys.
@@ -279,5 +291,5 @@ parse_sgr_mouse :: proc(data: []byte) -> (Event, int) {
 			return ev, i + 2 // include the leading '<'
 		}
 	}
-	return nil, len(data) + 1
+	return nil, 0 // incomplete report: wait for more input
 }

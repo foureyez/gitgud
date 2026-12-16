@@ -1,5 +1,6 @@
 package tui
 
+import "core:sync"
 import "core:testing"
 
 @(test)
@@ -50,7 +51,7 @@ test_parse_event :: proc(t: ^testing.T) {
 		// Unknown / unterminated sequences are consumed, not turned into Escape.
 		{"\x1b[99~x", nil, 5},
 		{"\x1b[?1u", nil, 5},
-		{"\x1b[12;3", nil, 6},
+		{"\x1b[12;3", nil, 0}, // unterminated: wait for more input
 	}
 	for c in cases {
 		ev, n := parse_event(transmute([]byte)c.input)
@@ -74,6 +75,9 @@ test_poll_event_drains_queued_input :: proc(t: ^testing.T) {
 		buffer_free(&term.current)
 		buffer_free(&term.previous)
 	}
+
+	queue_test_begin()
+	defer sync.mutex_unlock(&queue_test_mu)
 
 	// Three keys arriving in a single read.
 	input := "j\x1b[Bq"
@@ -109,4 +113,29 @@ test_parse_sgr_mouse :: proc(t: ^testing.T) {
 	m, _ = ev.(Mouse_Event)
 	testing.expect_value(t, m.kind, Mouse_Kind.Drag)
 	testing.expect_value(t, m.button, Mouse_Button.Left)
+}
+
+@(test)
+test_parse_incomplete :: proc(t: ^testing.T) {
+	// A 3-byte rune ('€' = E2 82 AC) cut after 1 and 2 bytes: wait for more.
+	euro := transmute([]byte)string("€")
+	for cut in 1 ..< len(euro) {
+		ev, n := parse_event(euro[:cut])
+		testing.expect(t, ev == nil && n == 0)
+	}
+	ev, n := parse_event(euro)
+	ke, ok := ev.(Key_Event)
+	testing.expect(t, ok && ke.char == '€' && n == 3)
+
+	// CSI / SGR mouse sequences cut short: wait for more.
+	for s in ([]string{"\x1b[1;", "\x1b[<0;10", "\x1b[<0;10;"}) {
+		ev, n = parse_event(transmute([]byte)s)
+		testing.expect(t, ev == nil && n == 0)
+	}
+	// Alt + split rune is also incomplete.
+	ev, n = parse_event([]byte{0x1b, 0xe2})
+	testing.expect(t, ev == nil && n == 0)
+	// Garbage inside a CSI is consumed, not stalled on.
+	ev, n = parse_event(transmute([]byte)string("\x1b[1\x01"))
+	testing.expect(t, ev == nil && n > 0)
 }

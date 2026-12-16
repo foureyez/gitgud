@@ -4,8 +4,21 @@ import "core:sync"
 import "core:testing"
 import "core:thread"
 
+// The post queue is process-global and tests run in parallel: every test that
+// posts or polls takes this lock and starts from an empty queue.
+@(private)
+queue_test_mu: sync.Mutex
+
+@(private)
+queue_test_begin :: proc() {
+	sync.mutex_lock(&queue_test_mu)
+	for next_posted() != nil {}
+}
+
 @(test)
 test_post_event_order :: proc(t: ^testing.T) {
+	queue_test_begin()
+	defer sync.mutex_unlock(&queue_test_mu)
 	term := terminal_create(Rect{0, 0, 4, 2})
 	defer terminal_free(&term)
 	// Headless: no doorbell, so poll with a zero timeout reads only the queue.
@@ -25,6 +38,8 @@ double :: proc(data: rawptr) -> rawptr {
 
 @(test)
 test_run_task :: proc(t: ^testing.T) {
+	queue_test_begin()
+	defer sync.mutex_unlock(&queue_test_mu)
 	run_task(7, rawptr(uintptr(21)), double)
 	// Spin until the worker posts its result (bounded).
 	for _ in 0 ..< 5000 {
@@ -38,5 +53,5 @@ test_run_task :: proc(t: ^testing.T) {
 		thread.yield()
 		sync.cpu_relax()
 	}
-	testing.fail_now(t, "task never posted a result")
+	testing.expect(t, false, "task never posted a result")
 }

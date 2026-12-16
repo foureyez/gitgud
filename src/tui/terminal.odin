@@ -217,6 +217,16 @@ poll_event :: proc(t: ^Terminal, timeout_ms := 100) -> Event {
 		return read_paste(t)
 	}
 	ev, n := parse_event(t.input[:t.input_len])
+	if n == 0 {
+		// Incomplete sequence split across reads: wait briefly for the rest.
+		more := 0
+		if t.input_len < len(t.input) { more = _read_input(t.input[t.input_len:], 50) }
+		if more > 0 {
+			t.input_len += more
+			return poll_event(t, 0)
+		}
+		n = t.input_len // never completed: drop the fragment so we can't stall
+	}
 	n = clamp(n, 1, t.input_len)
 	if ev == nil {
 		log.debugf("dropped %d unparsed input byte(s): %q", n, t.input[:n])

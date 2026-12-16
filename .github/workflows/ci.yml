@@ -1,0 +1,51 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/setup-odin
+
+      - name: Unit tests
+        run: odin test src/tui -vet -define:ODIN_TEST_FANCY=false
+
+      # Catches platform-specific compile errors without macOS/Windows runners.
+      - name: Compile check (Linux / macOS / Windows, with and without profiling)
+        run: |
+          for target in linux_amd64 darwin_arm64 windows_amd64; do
+            echo "::group::odin check $target"
+            odin check src -vet -target:"$target"
+            odin check src -vet -target:"$target" -define:PROFILE=true -define:PROFILE_AUTO=true
+            odin check src/bench -vet -target:"$target"
+            echo "::endgroup::"
+          done
+
+      - name: Build
+        run: bash build.sh release
+
+      # Informational only: shared runners are too noisy to gate on timings.
+      - name: Benchmark
+        run: |
+          {
+            echo '### Frame benchmark (headless, ubuntu-latest)'
+            echo '```'
+            bash build.sh bench -define:BENCH_FRAMES=500 | tail -n +2
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

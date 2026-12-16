@@ -1,0 +1,143 @@
+# Releasing:
+#   1. git tag v0.1.0 && git push origin v0.1.0
+#      → tests + release builds on Linux, macOS and Windows
+#      → a *draft* GitHub Release with the archives and SHA256SUMS
+#   2. Publish when ready, either:
+#      - Actions → Release → "Run workflow" with tag v0.1.0, or
+#      - click "Publish release" on the draft in the GitHub UI.
+#
+# The publish job runs in the `release` environment; add required reviewers
+# to it (Settings → Environments) for an extra approval step where supported.
+# Tags containing '-' (e.g. v0.2.0-rc.1) are marked as pre-releases.
+
+name: Release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag whose draft release should be published (e.g. v0.1.0)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build (${{ matrix.target }})
+    if: github.event_name == 'push'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - { os: ubuntu-latest,  target: linux-amd64 }
+          - { os: macos-latest,   target: macos-arm64 }
+          - { os: windows-latest, target: windows-amd64 }
+    env:
+      PACKAGE: gitgud-${{ github.ref_name }}-${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/setup-odin
+
+      - name: Unit tests
+        run: odin test src/tui -vet -define:ODIN_TEST_FANCY=false
+
+      - name: Build (Linux / macOS)
+        if: runner.os != 'Windows'
+        run: bash build.sh release
+
+      - name: Build (Windows)
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: build.bat release
+
+      - name: Package (Linux / macOS)
+        if: runner.os != 'Windows'
+        run: |
+          mkdir -p "dist/$PACKAGE"
+          cp build/gitgud README.md "dist/$PACKAGE/"
+          tar -C dist -czf "dist/$PACKAGE.tar.gz" "$PACKAGE"
+
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $dir = "dist/$env:PACKAGE"
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          Copy-Item build/gitgud.exe, README.md -Destination $dir
+          Compress-Archive -Path $dir -DestinationPath "dist/$env:PACKAGE.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+          if-no-files-found: error
+
+  draft:
+    name: Create draft release
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Checksums
+        working-directory: dist
+        run: sha256sum * | tee SHA256SUMS
+
+      - name: Create or update draft release
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            # Re-run of the same tag: refresh the assets.
+            gh release upload "$TAG" dist/* --clobber
+          else
+            flags=(--draft --verify-tag --generate-notes --title "gitgud $TAG")
+            [[ "$TAG" == *-* ]] && flags+=(--prerelease)
+            gh release create "$TAG" "${flags[@]}" dist/*
+          fi
+
+  publish:
+    name: Publish release
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: release
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ inputs.tag }}
+    steps:
+      - name: Publish draft
+        run: |
+          is_draft=$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null || echo missing)
+          if [[ "$is_draft" != "true" ]]; then
+            echo "::error::No draft release for $TAG (push the tag first, or it is already published)."
+            exit 1
+          fi
+          flags=(--draft=false)
+          [[ "$TAG" == *-* ]] || flags+=(--latest)
+          gh release edit "$TAG" "${flags[@]}"
+          echo "Published $(gh release view "$TAG" --json url --jq .url)" >> "$GITHUB_STEP_SUMMARY"

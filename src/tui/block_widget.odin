@@ -1,5 +1,7 @@
 package tui
 
+import "../prof"
+
 // Border_Style selects the box-drawing characters used for a Block's border.
 Border_Style :: enum {
 	None,
@@ -22,7 +24,8 @@ Block :: struct {
 	border_style:   Border_Style,
 	border_color:   Style,
 	padding:        Padding,
-	focused:        bool, // when true the border is drawn in cyan
+	focused:        bool,         // when true the border is drawn in cyan
+	focused_border: Border_Style, // when focused, overrides border_style (.None = keep border_style)
 }
 
 @(private)
@@ -45,21 +48,21 @@ GLYPHS := [Border_Style]Border_Glyphs {
 block_inner :: proc(b: Block, area: Rect) -> Rect {
 	bw := u16(1) if b.border_style != .None else u16(0)
 
-	left   := bw + b.padding.left
-	right  := bw + b.padding.right
-	top    := bw + b.padding.top
+	left := bw + b.padding.left
+	right := bw + b.padding.right
+	top := bw + b.padding.top
 	bottom := bw + b.padding.bottom
 
 	total_h := left + right
-	total_v := top  + bottom
+	total_v := top + bottom
 
 	if area.width <= total_h || area.height <= total_v {
 		return RECT_ZERO
 	}
-	return Rect{
-		x      = area.x + left,
-		y      = area.y + top,
-		width  = area.width  - total_h,
+	return Rect {
+		x = area.x + left,
+		y = area.y + top,
+		width = area.width - total_h,
 		height = area.height - total_v,
 	}
 }
@@ -67,17 +70,19 @@ block_inner :: proc(b: Block, area: Rect) -> Rect {
 // block_render draws the border and titles of `b` into `buf` within `area`.
 // Call block_inner to get the inner Rect to pass to child widgets.
 block_render :: proc(b: Block, buf: ^Buffer, area: Rect) {
+	prof.scope(#procedure)
 	if rect_is_empty(area) || b.border_style == .None { return }
 
-	g  := GLYPHS[b.border_style]
+	g := GLYPHS[b.border_style]
 	bc := b.border_color
 	if b.focused {
 		bc = style_fg(bc, .Cyan)
+		if b.focused_border != .None { g = GLYPHS[b.focused_border] }
 	}
 
-	r  := area
+	r := area
 	x1 := r.x
-	x2 := r.x + r.width  - 1
+	x2 := r.x + r.width - 1
 	y1 := r.y
 	y2 := r.y + r.height - 1
 
@@ -101,33 +106,18 @@ block_render :: proc(b: Block, buf: ^Buffer, area: Rect) {
 
 	// Title on the top edge: ┌ ‹space›‹title›‹space› ───┐
 	if b.title != "" && r.width > 4 {
-		available := int(r.width) - 4
-		cx := x1 + 1
-		buffer_set(buf, cx, y1, ' ', bc)
-		cx += 1
-		n := 0
-		for ch in b.title {
-			if n >= available { break }
-			buffer_set(buf, cx, y1, ch, b.title_style)
-			cx += 1
-			n  += 1
-		}
+		buffer_set(buf, x1 + 1, y1, ' ', bc)
+		cx := buffer_set_string(buf, x1 + 2, y1, b.title, b.title_style, r.width - 4)
 		buffer_set(buf, cx, y1, ' ', bc)
 	}
 
 	// Subtitle on the bottom-right edge.
-	if b.subtitle != "" && r.width > 4 {
-		sub_len := 0
-		for _ in b.subtitle { sub_len += 1 }
-		needed := u16(sub_len + 2) // two surrounding spaces
-		if needed + 2 <= r.width {
-			cx := x2 - needed
+	if b.subtitle != "" {
+		needed := string_width(b.subtitle) + 2 // two surrounding spaces
+		if needed + 2 <= int(r.width) {
+			cx := x2 - u16(needed)
 			buffer_set(buf, cx, y2, ' ', bc)
-			cx += 1
-			for ch in b.subtitle {
-				buffer_set(buf, cx, y2, ch, b.subtitle_style)
-				cx += 1
-			}
+			cx = buffer_set_string(buf, cx + 1, y2, b.subtitle, b.subtitle_style)
 			buffer_set(buf, cx, y2, ' ', bc)
 		}
 	}

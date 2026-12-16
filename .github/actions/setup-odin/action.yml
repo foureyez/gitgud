@@ -1,0 +1,78 @@
+name: Setup Odin
+description: Install a pinned Odin release (cached) and add it to PATH.
+
+inputs:
+  version:
+    description: Odin release tag from https://github.com/odin-lang/Odin/releases
+    default: dev-2026-12
+
+runs:
+  using: composite
+  steps:
+    - name: Resolve release asset
+      id: asset
+      shell: bash
+      run: |
+        case "${RUNNER_OS}-${RUNNER_ARCH}" in
+          Linux-X64)   name="odin-linux-amd64-${VERSION}.tar.gz" ;;
+          Linux-ARM64) name="odin-linux-arm64-${VERSION}.tar.gz" ;;
+          macOS-ARM64) name="odin-macos-arm64-${VERSION}.tar.gz" ;;
+          Windows-X64) name="odin-windows-amd64-${VERSION}.zip" ;;
+          *) echo "::error::No Odin release asset for ${RUNNER_OS}-${RUNNER_ARCH}"; exit 1 ;;
+        esac
+        echo "name=${name}" >> "$GITHUB_OUTPUT"
+        echo "url=https://github.com/odin-lang/Odin/releases/download/${VERSION}/${name}" >> "$GITHUB_OUTPUT"
+      env:
+        VERSION: ${{ inputs.version }}
+
+    - name: Cache Odin
+      id: cache
+      uses: actions/cache@v4
+      with:
+        path: ${{ runner.tool_cache }}/odin-${{ inputs.version }}
+        key: odin-${{ inputs.version }}-${{ runner.os }}-${{ runner.arch }}
+
+    - name: Download Odin (Linux / macOS)
+      if: steps.cache.outputs.cache-hit != 'true' && runner.os != 'Windows'
+      shell: bash
+      run: |
+        mkdir -p "$DEST"
+        curl -fsSL --retry 3 -o "$RUNNER_TEMP/$NAME" "$URL"
+        # Tarballs contain a single versioned top-level directory.
+        tar -xzf "$RUNNER_TEMP/$NAME" -C "$DEST" --strip-components=1
+      env:
+        NAME: ${{ steps.asset.outputs.name }}
+        URL: ${{ steps.asset.outputs.url }}
+        DEST: ${{ runner.tool_cache }}/odin-${{ inputs.version }}
+
+    - name: Download Odin (Windows)
+      if: steps.cache.outputs.cache-hit != 'true' && runner.os == 'Windows'
+      shell: pwsh
+      run: |
+        $zip = Join-Path $env:RUNNER_TEMP $env:NAME
+        Invoke-WebRequest -Uri $env:URL -OutFile $zip -MaximumRetryCount 3
+        $tmp = Join-Path $env:RUNNER_TEMP 'odin-unzip'
+        Expand-Archive -Path $zip -DestinationPath $tmp -Force
+        # The zip contains a single dist/ directory.
+        New-Item -ItemType Directory -Force -Path $env:DEST | Out-Null
+        Copy-Item -Path (Join-Path $tmp 'dist\*') -Destination $env:DEST -Recurse -Force
+      env:
+        NAME: ${{ steps.asset.outputs.name }}
+        URL: ${{ steps.asset.outputs.url }}
+        DEST: ${{ runner.tool_cache }}/odin-${{ inputs.version }}
+
+    - name: Add Odin to PATH
+      shell: bash
+      run: echo "$DEST" >> "$GITHUB_PATH"
+      env:
+        DEST: ${{ runner.tool_cache }}/odin-${{ inputs.version }}
+
+    # Odin links through clang on Linux.
+    - name: Ensure clang (Linux)
+      if: runner.os == 'Linux'
+      shell: bash
+      run: command -v clang >/dev/null || (sudo apt-get update -q && sudo apt-get install -yq clang)
+
+    - name: Odin version
+      shell: bash
+      run: odin version

@@ -1,0 +1,78 @@
+# gitgud — agent notes
+
+Odin git TUI. See PLAN.md (roadmap) and ARCHITECTURE.md (design).
+
+## Verify changes
+
+```bash
+odin test src/tui -vet                                   # unit tests
+for t in linux_amd64 darwin_arm64 windows_amd64; do      # every platform must compile
+  odin check src -vet -target:$t
+  odin check src -vet -target:$t -define:PROFILE=true -define:PROFILE_AUTO=true
+  odin check src/bench -vet -target:$t
+done
+bash build.sh && ./build/gitgud                          # manual run (q / Ctrl+C quits)
+bash build.sh release                                    # optimised build
+bash build.sh bench                                      # perf regression check (compare with ARCHITECTURE.md baseline)
+```
+
+## Profiling
+
+- `bash build.sh bench [-define:PROFILE=true]` — headless frame benchmark (+ `build/bench.spall`).
+- `bash build.sh profile` — app writes `build/gitgud.spall` on quit.
+- `python3 tools/spall_summary.py <trace>` — per-scope calls / total / self time.
+- Add `prof.scope(#procedure)` at the top of new render/hot-path procs; it compiles out
+  unless `-define:PROFILE=true`. Avoid `PROFILE_AUTO` on long runs (GBs of trace).
+
+## Logging & config
+
+- Files live in the config dir: `~/.config/gitgud/` on Linux/macOS
+  (`$XDG_CONFIG_HOME/gitgud`), `%APPDATA%\gitgud` on Windows. `logging_init`
+  creates it (and a default `config`) on first run.
+- `config` is `key = value` lines; `log_level = off|debug|info|warn|error`
+  (default `info`) gates what lands in `gitgud.log` (appended across runs).
+- `log_max_size` (bytes, default 1 MiB) rotates `gitgud.log` → `gitgud.log.1`
+  at startup, shifting older backups to `.2`/`.3` (oldest dropped).
+- Library code logs with `core:log` (`log.debugf` etc.); when no logger is
+  installed — tests, bench — those calls are no-ops. Never log to
+  stdout/stderr inside the TUI: it corrupts the screen.
+- **Gotcha:** `context` is scoped per-proc — `context.logger = x` inside a
+  helper does NOT survive its return. `logging_init` therefore *returns* the
+  logger and `run()` assigns it in its own scope. Same rule for
+  `context.allocator`/`context.temp_allocator`.
+
+## CI
+
+- `.github/workflows/ci.yml` — PRs / main: Linux only (tests, cross `odin check`, build,
+  benchmark into the job summary).
+- `.github/workflows/release.yml` — `v*.*.*` tag: native Linux/macOS/Windows test + release
+  build → draft release; manual `workflow_dispatch` with the tag publishes it.
+- Odin version is pinned in `.github/actions/setup-odin/action.yml` (`version` input);
+  bump it there and verify locally with that release before pushing.
+- Lint workflows: `actionlint` (`go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12`).
+
+## Conventions
+
+- Layers: `main.odin` → `app` → `tui` → `prof`; packages import each other relatively
+  (`import "../tui"`). `src/main.odin` only calls `app.run()`.
+- Widgets live in `src/tui/*_widget.odin`.
+- OS-specific code goes only in `src/tui/terminal_posix.odin` / `terminal_windows.odin`
+  (selected by `#+build`); they implement `_enable_raw_mode`, `_disable_raw_mode`,
+  `_terminal_size`, `_read_input(buf, timeout_ms)`, `_wake_init/_wake_destroy/_wake`,
+  `_suspend`. Never import `core:sys/linux` elsewhere.
+- Write text through `buffer_set` / `buffer_set_string` (display-width aware); don't
+  advance x by rune count.
+- Widget scratch memory uses `context.temp_allocator`; the main loop frees it per frame.
+- Don't return state holding slices of stack compound literals (`-vet` warns); use
+  package-level data (see `TAB_TITLES`).
+- Autoformat is disabled (`ols.json`: `enable_format: false`); keep the existing style.
+- Build output goes to `build/` (gitignored) — don't commit binaries.
+- Background work: never touch `App_State` from a worker. Use `app.git_spawn` /
+  `tui.run_task(kind, data, work)`; the result arrives as `tui.Custom_Event` in
+  `handle_custom` (add a `Task_Kind`). Workers must not rely on the UI thread's
+  `context.temp_allocator`.
+- Keys are data: add a `Binding` to `BINDINGS` in `app/state.odin` (plus an `Action`)
+  instead of extending a switch; the help bar and `?` popup pick it up. Binding tables
+  can't call procs at package scope — use struct literals (`{key = .Char, char = 'x'}`).
+- Stateful widgets take app-owned state (`List_State`, `Tabs_State`); paragraphs take
+  `paragraph_index` output — index once at load, never per frame.

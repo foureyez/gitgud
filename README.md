@@ -16,6 +16,7 @@ for the system design.
 ```bash
 bash build.sh            # Linux / macOS, debug build
 bash build.sh release    # optimised build (-o:speed)
+bash build.sh profile    # optimised + Spall tracing (see Profiling)
 ./build/gitgud
 
 build.bat [release]      # Windows (Windows 10 1809+ / Windows Terminal)
@@ -54,9 +55,13 @@ The Odin version used by CI is pinned in [`.github/actions/setup-odin`](.github/
 gitgud/
 ├── PLAN.md            # Full implementation roadmap (Phases 1 – 3)
 ├── ARCHITECTURE.md    # System design, data-flow, dependency graph
-├── build.sh / build.bat  # One-command build (Unix / Windows)
+├── build.sh / build.bat  # Build: debug | release | profile | bench
+├── tools/spall_summary.py # Text summary of a Spall trace
 └── src/
-    ├── main.odin      # Demo app — exercises all Phase 1 widgets
+    ├── main.odin      # Entry point → app.run()
+    ├── app/           # Application: state, key handling, render, main loop
+    ├── bench/         # Headless frame benchmark
+    ├── prof/          # Opt-in Spall profiler (no-op unless -define:PROFILE=true)
     └── tui/           # Self-contained TUI library  (package tui)
         ├── style.odin     Color + Style types, ANSI SGR helpers
         ├── rect.odin      Rect geometry primitive
@@ -67,12 +72,25 @@ gitgud/
         ├── terminal_windows.odin  Windows backend (console API + VT mode)
         ├── events.odin    Key types + escape sequence parser
         ├── *_test.odin    Unit tests (events, layout, buffer, terminal, widgets)
-        ├── block.odin     Block widget  (borders, titles)
-        ├── list.odin      List widget   (scrollable, selectable)
-        ├── paragraph.odin Paragraph widget (multi-span, aligned, scrollable)
-        ├── tabs.odin      Tabs widget   (horizontal tab bar)
-        └── scrollbar.odin Scrollbar widget (vertical / horizontal)
+        ├── block_widget.odin     Block widget  (borders, titles)
+        ├── list_widget.odin      List widget   (scrollable, selectable)
+        ├── paragraph_widget.odin Paragraph widget (multi-span, aligned, scrollable)
+        ├── tabs_widget.odin      Tabs widget   (horizontal tab bar)
+        └── scrollbar_widget.odin Scrollbar widget (vertical / horizontal)
 ```
+
+## Profiling
+
+```bash
+bash build.sh bench                          # headless frame benchmark (p50/p99 per phase)
+bash build.sh bench -define:PROFILE=true     # + Spall trace → build/bench.spall
+bash build.sh profile && ./build/gitgud      # app with tracing → build/gitgud.spall on quit
+python3 tools/spall_summary.py build/bench.spall   # calls / total / self time per scope
+```
+
+Open `.spall` files in the [Spall viewer](https://gravitymoth.com/spall/spall-web.html).
+Add `-define:PROFILE_AUTO=true` to trace every procedure (slow, large traces — short runs only).
+See ARCHITECTURE.md → Profiling for the current baseline and bottlenecks.
 
 ## Roadmap
 

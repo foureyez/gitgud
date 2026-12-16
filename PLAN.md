@@ -101,21 +101,21 @@ terminal, so `events.odin` is shared unchanged.
 
 ### Widgets
 
-#### `block.odin` — Border & Title Container
+#### `block_widget.odin` — Border & Title Container
 - `Border_Style` — None, Plain, Rounded, Double, Thick, Dashed
 - Box-drawing glyph table per style
 - `block_inner(b, area) -> Rect` — inner drawable area after border + padding
 - `block_render` — corners, edges, title (top-left), subtitle (bottom-right)
 - Focused blocks render border in Cyan
 
-#### `list.odin` — Scrollable Selection List
+#### `list_widget.odin` — Scrollable Selection List
 - `List_Item :: struct { text: string; style: Style }`
 - `List` holds items, `selected`, `offset` (scroll), `highlight_style`, `highlight_symbol`
 - `list_scroll_to_selected` — keeps selection in viewport
 - Full-row highlight fill; symbol-width alignment for unselected rows
 - `list_move_up / list_move_down` helpers
 
-#### `paragraph.odin` — Multi-Span Text Display
+#### `paragraph_widget.odin` — Multi-Span Text Display
 - `Span :: struct { text: string; style: Style }` — may contain `\n`
 - `Paragraph` — `[]Span`, alignment, optional block, vertical scroll
 - Splits spans on `\n` to build logical lines, renders only visible rows and
@@ -123,18 +123,20 @@ terminal, so `events.odin` is shared unchanged.
 - Left / Center / Right alignment per line
 - `paragraph_line_count(spans)` — row count for scroll limits / scrollbars
 
-#### `tabs.odin` — Horizontal Tab Bar
+#### `tabs_widget.odin` — Horizontal Tab Bar
 - `Tabs` — `[]string` titles, `selected int`, configurable `divider` rune
 - `tabs_next / tabs_prev` — wrap-around selection helpers
 - Renders: ` Title │ Title │ Title ` with selected style on active tab
 
-#### `scrollbar.odin` — Scroll Position Indicator
+#### `scrollbar_widget.odin` — Scroll Position Indicator
 - Orientations: `Vertical_Right`, `Vertical_Left`, `Horizontal_Bottom`, `Horizontal_Top`
 - Proportional thumb — size and position calculated from `content_length`,
   `viewport_size`, `position`
 - Begin/end arrow symbols, configurable thumb and track glyphs
 
-### Demo App (`src/main.odin`)
+### Demo App (`src/app/`, entry point `src/main.odin` → `app.run()`)
+- `app.odin` (loop), `state.odin` (state + key handling), `render.odin`
+  (palette + layout), `mock.odin` (mock data)
 - Full mock gitgud layout validated end-to-end:
   outer frame → tab bar → split panels → file list → diff view →
   scrollbar → status bar
@@ -151,11 +153,25 @@ terminal, so `events.odin` is shared unchanged.
 | `layout_test.odin`   | Constraint solver (Fill weights, Min/Max, rounding, spacing, margin, degenerate input), `Rect` helpers |
 | `buffer_test.odin`   | Bounds clipping, fill/resize, wide runes, tab expansion, truncation |
 | `terminal_test.odin` | Frame diffing incl. the stale-cell regression, exact ANSI output (cursor moves, SGR) |
-| `widgets_test.odin`  | Style/colour codes, Block, List scrolling, Tabs, Paragraph scroll/alignment, Scrollbar |
+| `widget_test.odin`   | Style/colour codes, Block, List scrolling, Tabs, Paragraph scroll/alignment, Scrollbar |
+
+### Profiling (`src/prof/`, `src/bench/`, `tools/spall_summary.py`)
+- `prof` — opt-in Spall tracing via `core:prof/spall`: `prof.scope(name)`
+  scopes in the hot paths, compiled out unless `-define:PROFILE=true`;
+  `-define:PROFILE_AUTO=true` traces every procedure
+- `bash build.sh profile` — app build that writes `build/gitgud.spall` on exit
+- `bash build.sh bench` — headless benchmark of real app frames (render vs.
+  diff+encode, p50/p99/max) across 80x24 … 400x120 and 1k / 100k-line diffs;
+  add `-define:PROFILE=true` for `build/bench.spall`
+- First findings (see ARCHITECTURE.md → Profiling): with a 100k-line diff a
+  frame costs ~1 ms, almost all in `paragraph_line_count` (recounted every
+  frame) and `paragraph_render` skipping to the scroll offset → addressed by
+  the Phase 3 line index
 
 ### CI / Releases (GitHub Actions)
 - `ci.yml` — every PR and push to `main`: Linux runner runs the tests, a
-  cross-target `odin check` for Linux/macOS/Windows, and a release build.
+  cross-target `odin check` for Linux/macOS/Windows (also with profiling
+  enabled), a release build, and the benchmark (posted to the job summary).
 - `release.yml` — pushing a `vX.Y.Z` tag tests and builds natively on Linux
   (amd64), macOS (arm64) and Windows (amd64), then creates a draft GitHub
   Release with `.tar.gz`/`.zip` archives and `SHA256SUMS`. Running the workflow
@@ -211,7 +227,8 @@ On macOS Homebrew's lib dir is not on the default linker path:
 |-------------|----------|
 | Partial refresh | Re-query git only on filesystem change, behind a small per-OS watcher backend (same pattern as `terminal_*.odin`): `inotify` (Linux), `kqueue` (macOS/BSD), `ReadDirectoryChangesW` (Windows); fall back to polling `.git/index` mtime |
 | Async git ops | Long ops (fetch, push, large log walks) on a background thread; progress via shared channel; main loop stays responsive with spinner |
-| Incremental diff | Virtual scrolling in `Paragraph` — render only visible lines of large diffs |
+| Incremental diff | Build a line-start index once per diff load; cache the line count; `Paragraph` jumps straight to the scroll offset and renders only visible lines; widen scroll offsets from `u16` to `int`. Target: 100k-line diff frame < 50 µs (`bash build.sh bench`) |
+| Idle redraws | Skip render + flush when `poll_event` timed out and no state changed |
 | Arena allocator | `mem.Arena` per frame for bulk-free with zero fragmentation |
 
 ---
@@ -221,6 +238,8 @@ On macOS Homebrew's lib dir is not on the default linker path:
 ```bash
 bash build.sh            # Linux / macOS, debug    → ./build/gitgud
 bash build.sh release    # optimised (-o:speed)    → ./build/gitgud
+bash build.sh profile    # optimised + Spall trace → ./build/gitgud (+ build/gitgud.spall)
+bash build.sh bench      # build + run headless benchmark → ./build/bench
 build.bat [release]      # Windows                 → .\build\gitgud.exe
 odin test src/tui        # unit tests
 

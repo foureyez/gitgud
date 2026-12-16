@@ -2,6 +2,8 @@ package tui
 
 import "core:strings"
 
+import "../prof"
+
 Alignment :: enum {
 	Left,
 	Center,
@@ -26,6 +28,7 @@ Paragraph :: struct {
 
 // paragraph_render draws p into buf within area.
 paragraph_render :: proc(p: Paragraph, buf: ^Buffer, area: Rect) {
+	prof.scope(#procedure)
 	if rect_is_empty(area) { return }
 
 	para_area := area
@@ -85,6 +88,7 @@ paragraph_render :: proc(p: Paragraph, buf: ^Buffer, area: Rect) {
 // paragraph_line_count returns the number of rows the spans occupy, for
 // scroll limits and scrollbars.
 paragraph_line_count :: proc(spans: []Span) -> int {
+	prof.scope(#procedure)
 	lines, trailing := 0, false
 	for s in spans {
 		if s.text == "" { continue }

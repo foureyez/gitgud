@@ -1,5 +1,7 @@
 package tui
 
+import "../prof"
+
 Scrollbar_Orientation :: enum {
 	Vertical_Right,
 	Vertical_Left,
@@ -50,6 +52,7 @@ scrollbar_horizontal :: proc() -> Scrollbar {
 // scrollbar_render draws the scrollbar into buf within area.
 // No scrollbar is drawn if all content fits in the viewport.
 scrollbar_render :: proc(sb: Scrollbar, state: Scrollbar_State, buf: ^Buffer, area: Rect) {
+	prof.scope(#procedure)
 	if rect_is_empty(area) { return }
 	if state.content_length <= state.viewport_size { return }
 

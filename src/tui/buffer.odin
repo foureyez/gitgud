@@ -2,6 +2,8 @@ package tui
 
 import "core:unicode"
 
+import "../prof"
+
 // Cell is one character position in the terminal grid: a rune plus its visual style.
 Cell :: struct {
 	char:  rune,
@@ -39,6 +41,7 @@ buffer_free :: proc(b: ^Buffer, allocator := context.allocator) {
 }
 
 buffer_reset :: proc(b: ^Buffer) {
+	prof.scope(#procedure)
 	for &c in b.content {
 		c = CELL_DEFAULT
 	}

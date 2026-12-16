@@ -1,5 +1,7 @@
 package tui
 
+import "../prof"
+
 // Tabs renders a horizontal tab bar.
 Tabs :: struct {
 	titles:         []string,
@@ -21,6 +23,7 @@ tabs_new :: proc(titles: []string) -> Tabs {
 
 // tabs_render draws the tab bar into buf within area.
 tabs_render :: proc(t: Tabs, buf: ^Buffer, area: Rect) {
+	prof.scope(#procedure)
 	if rect_is_empty(area) { return }
 
 	tabs_area := area

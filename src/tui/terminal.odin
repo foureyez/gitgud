@@ -4,6 +4,8 @@ import "base:runtime"
 import "core:os"
 import "core:strings"
 
+import "../prof"
+
 // Platform backends (terminal_posix.odin / terminal_windows.odin) provide:
 //   _enable_raw_mode()   – save the current mode, switch to raw input + VT output
 //   _disable_raw_mode()  – restore the saved mode
@@ -29,7 +31,18 @@ terminal_init :: proc(allocator := context.allocator) -> Terminal {
 	os.write_string(os.stdout, "\x1b[?1049h\x1b[?25l\x1b[2J")
 
 	w, h := terminal_size()
-	area := Rect{0, 0, w, h}
+	return terminal_create(Rect{0, 0, w, h}, allocator)
+}
+
+// terminal_destroy restores the terminal and releases all buffers.
+terminal_destroy :: proc(t: ^Terminal, allocator := context.allocator) {
+	terminal_restore()
+	terminal_free(t, allocator)
+}
+
+// terminal_create allocates a Terminal of the given size without touching the
+// real terminal. Use it with terminal_render for tests and benchmarks.
+terminal_create :: proc(area: Rect, allocator := context.allocator) -> Terminal {
 	return Terminal {
 		current = buffer_new(area, allocator),
 		previous = buffer_new(area, allocator),
@@ -37,9 +50,8 @@ terminal_init :: proc(allocator := context.allocator) -> Terminal {
 	}
 }
 
-// terminal_destroy restores the terminal and releases all buffers.
-terminal_destroy :: proc(t: ^Terminal, allocator := context.allocator) {
-	terminal_restore()
+// terminal_free releases the buffers of a Terminal from terminal_create.
+terminal_free :: proc(t: ^Terminal, allocator := context.allocator) {
 	buffer_free(&t.current, allocator)
 	buffer_free(&t.previous, allocator)
 	strings.builder_destroy(&t.output)
@@ -96,15 +108,18 @@ MODIFIER_SGR := [Modifier]int {
 // to stdout in one batched write, then swaps the buffers and clears `current`
 // for the next frame.
 terminal_flush :: proc(t: ^Terminal) {
-	if frame := render_frame(t); len(frame) > 0 {
+	prof.scope(#procedure)
+	if frame := terminal_render(t); len(frame) > 0 {
+		prof.scope("write stdout")
 		os.write_string(os.stdout, frame)
 	}
 }
 
-// render_frame builds the ANSI output for the changed cells into t.output,
-// swaps the buffers and clears `current`. Returns "" when nothing changed.
-@(private)
-render_frame :: proc(t: ^Terminal) -> string {
+// terminal_render builds the ANSI output for the changed cells into t.output,
+// swaps the buffers and clears `current`, without writing anything. Returns ""
+// when nothing changed. terminal_flush = terminal_render + one write.
+terminal_render :: proc(t: ^Terminal) -> string {
+	prof.scope(#procedure)
 	sb := &t.output
 	strings.builder_reset(sb)
 
@@ -160,6 +175,7 @@ poll_event :: proc(t: ^Terminal) -> Event {
 		return Resize_Event{t.current.area.width, t.current.area.height}
 	}
 	if t.input_len == 0 {
+		prof.scope("wait for input") // idle time, not work
 		t.input_len = max(_read_input(t.input[:]), 0)
 		if t.input_len == 0 { return nil }
 	}

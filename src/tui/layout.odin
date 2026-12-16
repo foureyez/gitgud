@@ -1,5 +1,7 @@
 package tui
 
+import "../prof"
+
 // Direction controls whether a Layout splits its area horizontally or vertically.
 Direction :: enum {
 	Horizontal,
@@ -44,6 +46,7 @@ Layout :: struct {
 //   3. The leftover goes to Fill slots by weight; with no Fill slots it is
 //      shared equally by the Min_Size slots so they grow past their minimum.
 layout_split :: proc(l: Layout, area: Rect, allocator := context.allocator) -> []Rect {
+	prof.scope(#procedure)
 	n := len(l.constraints)
 	if n == 0 { return nil }
 

@@ -1,5 +1,7 @@
 package tui
 
+import "../prof"
+
 // List_Item is a single row in a List widget.
 List_Item :: struct {
 	text:  string,
@@ -23,6 +25,7 @@ list_new :: proc(items: []List_Item) -> List {
 // list_render draws the list into `buf` inside `area`.
 // l must be a pointer so scroll state can be corrected.
 list_render :: proc(l: ^List, buf: ^Buffer, area: Rect) {
+	prof.scope(#procedure)
 	if rect_is_empty(area) { return }
 
 	list_area := area

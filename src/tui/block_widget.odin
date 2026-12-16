@@ -1,5 +1,7 @@
 package tui
 
+import "../prof"
+
 // Border_Style selects the box-drawing characters used for a Block's border.
 Border_Style :: enum {
 	None,
@@ -67,6 +69,7 @@ block_inner :: proc(b: Block, area: Rect) -> Rect {
 // block_render draws the border and titles of `b` into `buf` within `area`.
 // Call block_inner to get the inner Rect to pass to child widgets.
 block_render :: proc(b: Block, buf: ^Buffer, area: Rect) {
+	prof.scope(#procedure)
 	if rect_is_empty(area) || b.border_style == .None { return }
 
 	g := GLYPHS[b.border_style]

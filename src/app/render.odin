@@ -29,12 +29,6 @@ STYLE_BRANCH_CURRENT :: tui.Style{fg = .Green, mods = {.Bold}}
 STYLE_REMOTE    :: tui.Style{fg = .Magenta}
 STYLE_CONFLICT  :: tui.Style{fg = .Red, mods = {.Bold}}
 
-FOCUS_NAMES := [Panel]string {
-	.List    = "  List ",
-	.Commits = "  Commits ",
-	.Detail  = "  Detail ",
-}
-
 // ── Rendering ────────────────────────────────────────────────────────────────
 
 // Frame is the computed geometry of one frame: every rect, block and derived
@@ -46,15 +40,15 @@ Frame :: struct {
 	subtab_rect:       tui.Rect, // Refs / Tags bar inside the list pane (Branches tab only)
 	list_rect:         tui.Rect, // outer rect of the main list pane
 	list_inner_rect:   tui.Rect, // where the list rows are drawn
-	commits_rect:      tui.Rect, // Branches tab only; empty elsewhere
-	commits_inner_rect: tui.Rect,
+	lower_rect:        tui.Rect, // the lower list: stashes (Status) or commits (Branches)
+	lower_inner_rect:  tui.Rect,
 	detail_rect:       tui.Rect,
 	status_rect:       tui.Rect,
 
 	// Blocks: border + title for the panes that have one.
 	outer_block:       tui.Block,
 	list_block:        tui.Block,
-	commits_block:     tui.Block,
+	lower_block:       tui.Block,
 	detail_block:      tui.Block,
 
 	diff_height:       int, // visible rows of the detail pane
@@ -107,9 +101,8 @@ compute_frame :: proc(state: ^App_State, area: tui.Rect) {
 	content := v_rects[1]
 	f.status_rect = v_rects[2]
 
-	// ── Horizontal split: left column | detail
-	//   Branches tab:  left = refs (top) over commits (bottom)
-	//   other tabs:    left = the list
+	// ── Horizontal split: left column | detail. The left column is two lists
+	// stacked: changes over stashes (Status) or refs over commits (Branches).
 	h_rects := tui.layout_split(
 		tui.layout_horizontal([]tui.Constraint{tui.Percentage(38), tui.Fill(1)}),
 		content,
@@ -117,25 +110,20 @@ compute_frame :: proc(state: ^App_State, area: tui.Rect) {
 	)
 	left := h_rects[0]
 	f.detail_rect = h_rects[1]
-	if tab == .Branches {
-		l_rects := tui.layout_split(
-			tui.layout_vertical([]tui.Constraint{tui.Percentage(40), tui.Fill(1)}),
-			left,
-			context.temp_allocator,
-		)
-		f.list_rect, f.commits_rect = l_rects[0], l_rects[1]
-	} else {
-		f.list_rect = left
-	}
+	upper_share := tui.Percentage(50) if tab == .Branches else tui.Percentage(65)
+	l_rects := tui.layout_split(
+		tui.layout_vertical([]tui.Constraint{upper_share, tui.Fill(1)}),
+		left,
+		context.temp_allocator,
+	)
+	f.list_rect, f.lower_rect = l_rects[0], l_rects[1]
 
 	// ── Blocks (focused panes draw a thick cyan border)
 	lid, did := list_view_id(state), detail_view_id(state)
 	list_title := LIST_TITLES[lid]
 	f.list_block = pane_block(list_title, state.focus == .List)
 	f.detail_block = pane_block(DETAIL_TITLES[did], state.focus == .Detail)
-	if tab == .Branches {
-		f.commits_block = pane_block(commits_title(state), state.focus == .Commits)
-	}
+	f.lower_block = pane_block(commits_title(state) if tab == .Branches else LIST_TITLES[.Stashes], state.focus == .Lower)
 
 	// ── Inner rects. The refs pane spends its first row on the Branches / Tags bar.
 	f.list_inner_rect = tui.block_inner(f.list_block, f.list_rect)
@@ -144,7 +132,7 @@ compute_frame :: proc(state: ^App_State, area: tui.Rect) {
 		f.list_inner_rect.y += 1
 		f.list_inner_rect.height -= 1
 	}
-	if tab == .Branches { f.commits_inner_rect = tui.block_inner(f.commits_block, f.commits_rect) }
+	f.lower_inner_rect = tui.block_inner(f.lower_block, f.lower_rect)
 	f.diff_height = int(tui.block_inner(f.detail_block, f.detail_rect).height)
 
 	// Keep the scroll offset within the content (also after a resize).
@@ -180,14 +168,12 @@ render_frame :: proc(state: ^App_State, buf: ^tui.Buffer) {
 
 	lid := list_view_id(state)
 	paint_list(state, buf, lid, f.list_block, f.list_rect, f.list_inner_rect)
-	if active_tab(state) == .Branches {
-		tui.tabs_render(state.subtabs, buf, f.subtab_rect, &state.subtabs_state)
-		paint_list(state, buf, .Commits, f.commits_block, f.commits_rect, f.commits_inner_rect)
-	}
+	if active_tab(state) == .Branches { tui.tabs_render(state.subtabs, buf, f.subtab_rect, &state.subtabs_state) }
+	paint_list(state, buf, lower_view_id(state), f.lower_block, f.lower_rect, f.lower_inner_rect)
 	paint_detail(state, buf)
 	paint_status_bar(state, f.status_rect, buf)
 
-	if state.show_help { paint_help_popup(buf, f.area) }
+	if state.show_help { paint_help_popup(state, buf, f.area) }
 	if state.modal.kind != .None { paint_modal(state, buf, f.area) }
 }
 
@@ -226,36 +212,89 @@ paint_status_bar :: proc(state: ^App_State, area: tui.Rect, buf: ^tui.Buffer) {
 	hints_area := tui.Rect{area.x + 1, area.y, area.width - 1 if area.width > 0 else 0, 1}
 	tui.hints_render(table, buf, hints_area, STYLE_KEY, STYLE_STATUS)
 
-	// Right-aligned indicator: busy spinner, last task result, or focused panel.
-	focus_str := FOCUS_NAMES[state.focus]
-	if state.pending > 0 {
-		focus_str = " ⟳ git… "
+	// Right side: what the app is busy with (or else the last result), then the version.
+	version := fmt.tprintf(" %s ", version_label())
+	version_w := tui.string_width(version)
+	msg, msg_style := "", STYLE_STATUS
+	if label := activity_label(state); label != "" {
+		msg, msg_style = fmt.tprintf(" %s ", label), tui.style_bold(tui.style_fg(STYLE_STATUS, .Cyan))
 	} else if state.status != "" {
-		focus_str = fmt.tprintf(" %s ", state.status)
+		msg = fmt.tprintf(" %s ", state.status)
 	}
-	half := area.width / 2
-	if tui.string_width(focus_str) > int(half) {
-		tui.buffer_fill(buf, tui.Rect{area.x + area.width - half, area.y, half, 1}, ' ', STYLE_STATUS)
-		tui.buffer_set_string_truncated(buf, area.x + area.width - half, area.y, focus_str, STYLE_STATUS, half)
-		return
+
+	// The message may take up to half the bar, leaving the left half for hints.
+	room := max(int(area.width) / 2 - version_w, 0)
+	msg_w := min(tui.string_width(msg), room)
+	right_w := version_w + msg_w
+	if right_w >= int(area.width) { return }
+	right_x := area.x + area.width - u16(right_w)
+	tui.buffer_fill(buf, tui.Rect{right_x, area.y, u16(right_w), 1}, ' ', STYLE_STATUS)
+	if msg_w > 0 { tui.buffer_set_string_truncated(buf, right_x, area.y, msg, msg_style, u16(msg_w)) }
+	tui.buffer_set_string(buf, right_x + u16(msg_w), area.y, version, STYLE_STATUS)
+}
+
+// activity_label describes the most important running background job, with
+// "+N" when others run too ("⟳ Pushing… +2"); "" when idle.
+activity_label :: proc(state: ^App_State) -> string {
+	if len(state.activity) == 0 { return "" }
+	best := state.activity[0]
+	for a in state.activity[1:] {
+		if activity_priority(a.kind) > activity_priority(best.kind) { best = a }
 	}
-	focus_len := u16(tui.string_width(focus_str))
-	if focus_len + 2 <= area.width {
-		tui.buffer_set_string(
-			buf,
-			area.x + area.width - focus_len,
-			area.y,
-			focus_str,
-			tui.style_bold(tui.style_fg(STYLE_STATUS, .Cyan)),
-		)
+
+	text: string
+	switch best.kind {
+	case .None, .Root: text = "Opening repository"
+	case .List: text = fmt.tprintf("Loading %s", LIST_NOUNS[best.view])
+	case .Detail: text = fmt.tprintf("Loading %s", DETAIL_NOUNS[best.view])
+	case .Stage: text = "Staging"
+	case .Checkout: text = "Checking out"
+	case .Commit: text = "Committing"
+	case .Push: text = "Pushing"
+	case .Pull: text = "Pulling"
 	}
+	if len(state.activity) > 1 { return fmt.tprintf("⟳ %s… +%d", text, len(state.activity) - 1) }
+	return fmt.tprintf("⟳ %s…", text)
+}
+
+// User-visible actions outrank background loads when choosing the label.
+@(private = "file")
+activity_priority :: proc(k: Task_Kind) -> int {
+	switch k {
+	case .Commit, .Push, .Pull: return 4
+	case .Checkout, .Stage: return 3
+	case .List: return 2
+	case .Detail: return 1
+	case .None, .Root: return 0
+	}
+	return 0
 }
 
 @(private = "file")
-paint_help_popup :: proc(buf: ^tui.Buffer, area: tui.Rect) {
-	rows := 0
-	for b in BINDINGS { if b.label != "" { rows += 1 } }
-	popup := tui.rect_centered(area, 34, u16(rows + 4))
+LIST_NOUNS := [View_Id]string {
+	.Status   = "changes",
+	.Branches = "branches",
+	.Tags     = "tags",
+	.Commits  = "commits",
+	.Stashes  = "stashes",
+}
+
+@(private = "file")
+DETAIL_NOUNS := [View_Id]string {
+	.Status   = "diff",
+	.Branches = "commit",
+	.Tags     = "commit",
+	.Commits  = "commit",
+	.Stashes  = "stash",
+}
+
+@(private = "file")
+paint_help_popup :: proc(state: ^App_State, buf: ^tui.Buffer, area: tui.Rect) {
+	rows := keymap_help_rows(&state.keymap)
+	label_w := 0
+	for row in rows { label_w = max(label_w, tui.string_width(row[0])) }
+	width := clamp(u16(label_w + 2 + 36), 30, max(area.width, 4) - 2)
+	popup := tui.rect_centered(area, width, min(u16(len(rows) + 4), max(area.height, 3) - 2))
 	tui.buffer_clear(buf, popup)
 	block := tui.Block {
 		title        = " Keybindings ",
@@ -266,21 +305,30 @@ paint_help_popup :: proc(buf: ^tui.Buffer, area: tui.Rect) {
 	}
 	tui.block_render(block, buf, popup)
 	inner := tui.block_inner(block, popup)
-	y := inner.y
-	for b in BINDINGS {
-		if b.label == "" || y >= tui.rect_bottom(inner) { continue }
-		tui.buffer_set_string(buf, inner.x + 1, y, b.label, STYLE_KEY, inner.width)
-		tui.buffer_set_string(buf, inner.x + 10, y, b.desc, tui.STYLE_DEFAULT, inner.width)
-		y += 1
-	}
-	tui.buffer_set_string(buf, inner.x + 1, tui.rect_bottom(inner) - 1, "Esc to close", STYLE_STATUS, inner.width)
-}
+	if inner.height < 2 { return }
 
+	// The last inner row is a footer; the rest shows `visible` rows from help_scroll.
+	visible := int(inner.height) - 1
+	state.help_scroll = clamp(state.help_scroll, 0, max(len(rows) - visible, 0))
+	for i in 0 ..< min(visible, len(rows) - state.help_scroll) {
+		row := rows[state.help_scroll + i]
+		y := inner.y + u16(i)
+		tui.buffer_set_string(buf, inner.x + 1, y, row[0], STYLE_KEY, inner.width)
+		tui.buffer_set_string(buf, inner.x + 1 + u16(label_w) + 2, y, row[1], tui.STYLE_DEFAULT, inner.width)
+	}
+	footer := "Esc close  ·  keys are set in the config file"
+	if len(rows) > visible { footer = fmt.tprintf("↑/↓ scroll (%d-%d of %d)  ·  Esc close", state.help_scroll + 1, min(state.help_scroll + visible, len(rows)), len(rows)) }
+	tui.buffer_set_string_truncated(buf, inner.x + 1, tui.rect_bottom(inner) - 1, footer, STYLE_STATUS, inner.width - 1)
+}
 
 // paint_modal draws the centred confirmation / message dialog.
 @(private = "file")
 paint_modal :: proc(state: ^App_State, buf: ^tui.Buffer, area: tui.Rect) {
 	m := &state.modal
+	if m.kind == .Commit {
+		paint_commit_form(state, buf, area)
+		return
+	}
 	width := clamp(u16(64), 24, max(area.width, 4) - 2)
 	text_w := int(width) - 4
 	wrapped := word_wrap(m.body, text_w)
@@ -304,21 +352,42 @@ paint_modal :: proc(state: ^App_State, buf: ^tui.Buffer, area: tui.Rect) {
 	tui.buffer_set_string(buf, inner.x + 1, tui.rect_bottom(inner) - 1, hint, STYLE_KEY, inner.width)
 }
 
+// COMMIT_HINTS are shown in the status bar while the commit form is open.
+@(private = "file")
+COMMIT_HINTS := []Binding {
+	{label = "Enter", desc = "commit"},
+	{label = "Alt+Enter", desc = "newline"},
+	{label = "Tab", desc = "switch field"},
+	{label = "Esc", desc = "cancel"},
+}
+
 // hint_bindings returns the bindings worth advertising right now: a dialog's
-// own keys while it is open, otherwise everything except actions that do
-// nothing here. Allocated from the frame's temp allocator.
+// own keys while it is open, otherwise the configured hints that apply to
+// this tab. Allocated from the frame's temp allocator.
 @(private = "file")
 hint_bindings :: proc(state: ^App_State) -> []Binding {
+	if state.modal.kind == .Commit { return COMMIT_HINTS }
 	if state.modal.kind != .None || state.show_help { return key_bindings(state) }
 	tab := active_tab(state)
-	out := make([dynamic]Binding, 0, len(BINDINGS), context.temp_allocator)
-	for b in BINDINGS {
-		#partial switch b.action {
-		case .Sub_Prev, .Sub_Next: if tab != .Branches { continue }
-		case .Stage: if tab != .Status { continue }
-		case .Activate: if tab != .Branches || state.focus != .List { continue }
+	out := make([dynamic]Binding, 0, len(state.keymap.hints), context.temp_allocator)
+	for h_ in state.keymap.hints {
+		h := h_
+		#partial switch h.action {
+		case .Sub_Prev: h.desc = "refs/tags" if tab == .Branches else "list"
+		case .Commit, .Stage_All: if tab != .Status { continue }
+		case .Push, .Pull: if tab != .Branches { continue }
+		case .Fold: if tab != .Status || !state.views[.Status].tree || state.focus == .Lower { continue }
+		case .Focus_In: if state.focus == .Detail { continue }
+		case .Focus_Out: if state.focus == .List { continue }
+		case .Activate:
+			switch tab {
+			case .Status:
+				if state.focus == .Lower { continue }
+				h.desc = "stage"
+			case .Branches: if state.focus != .List { continue } // "checkout"
+			}
 		}
-		append(&out, b)
+		append(&out, h)
 	}
 	return out[:]
 }
@@ -346,4 +415,60 @@ word_wrap :: proc(text: string, width: int) -> string {
 		strings.write_byte(&sb, '\n')
 	}
 	return strings.to_string(sb)
+}
+
+// paint_commit_form draws the commit overlay: subject, description, errors
+// and a one-line key hint.
+@(private = "file")
+paint_commit_form :: proc(state: ^App_State, buf: ^tui.Buffer, area: tui.Rect) {
+	form := &state.modal.form
+	width := clamp(u16(72), 30, max(area.width, 4) - 2)
+	inner_w := int(width) - 4
+
+	err_lines: tui.Paragraph_Lines
+	if form.error != "" {
+		err_lines = tui.paragraph_index({tui.Span{word_wrap(form.error, inner_w), STYLE_UNTRACKED}}, inner_w, context.temp_allocator)
+	}
+	err_h := min(len(err_lines.lines), 4)
+	height := min(u16(2 + 3 + 7 + err_h + 1), max(area.height, 3) - 2)
+	popup := tui.rect_centered(area, width, height)
+	tui.buffer_clear(buf, popup)
+
+	outer := tui.Block{title = state.modal.title, title_style = STYLE_TITLE, border_style = .Rounded, border_color = STYLE_BORDER, focused = true}
+	tui.block_render(outer, buf, popup)
+	inner := tui.block_inner(outer, popup)
+	if inner.height < 5 { return }
+
+	// subject (3 rows) | description (rest) | error | hint
+	hint_h := u16(1)
+	subject_rect := tui.Rect{inner.x, inner.y, inner.width, 3}
+	body_h := inner.height - 3 - hint_h - u16(err_h)
+	body_rect := tui.Rect{inner.x, inner.y + 3, inner.width, max(body_h, 3)}
+	err_rect := tui.Rect{inner.x + 1, body_rect.y + body_rect.height, inner.width - 2, u16(err_h)}
+	hint_y := tui.rect_bottom(inner) - 1
+
+	subject_block := commit_field_block(" Subject ", form.field == .Subject && !form.busy)
+	subject_block.subtitle = fmt.tprintf(" %d ", len(form.subject.text))
+	subject_block.subtitle_style = STYLE_STATUS
+	body_block := commit_field_block(" Description ", form.field == .Body && !form.busy)
+	tui.block_render(subject_block, buf, subject_rect)
+	tui.block_render(body_block, buf, body_rect)
+	tui.text_edit_render(&form.subject, buf, tui.block_inner(subject_block, subject_rect), tui.STYLE_DEFAULT, form.field == .Subject && !form.busy)
+	tui.text_edit_render(&form.body, buf, tui.block_inner(body_block, body_rect), tui.STYLE_DEFAULT, form.field == .Body && !form.busy)
+
+	if err_h > 0 { tui.paragraph_render(tui.Paragraph{lines = err_lines.lines}, buf, err_rect) }
+	hint := "Committing…" if form.busy else "Enter commit  Alt+Enter newline  Tab switch  Esc cancel"
+	tui.buffer_set_string_truncated(buf, inner.x + 1, hint_y, hint, STYLE_KEY, inner.width - 1)
+}
+
+@(private = "file")
+commit_field_block :: proc(title: string, focused: bool) -> tui.Block {
+	return tui.Block {
+		title          = title,
+		title_style    = STYLE_TITLE,
+		border_style   = .Plain,
+		border_color   = STYLE_BORDER,
+		focused        = focused,
+		focused_border = .Thick,
+	}
 }

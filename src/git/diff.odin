@@ -25,8 +25,8 @@ diff_load :: proc(
 	err: string,
 ) {
 	common := []string{"--no-color", "--no-ext-diff"}
-	args := make([dynamic]string, context.temp_allocator)
-	defer free_all(context.temp_allocator)
+	args := make([dynamic]string)
+	defer delete(args)
 	switch source {
 	case .Worktree_Vs_Head:
 		append(&args, "diff", "HEAD")

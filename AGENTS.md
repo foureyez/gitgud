@@ -77,15 +77,23 @@ bash build.sh bench                                      # perf regression check
   package-level data (see `TAB_TITLES`).
 - Autoformat is disabled (`ols.json`: `enable_format: false`); keep the existing style.
 - Build output goes to `build/` (gitignored) — don't commit binaries.
+- Start every background job with `run_job` (not `spawn`) so the status bar can show it.
 - Background work: never touch `App_State` from a worker. Use `app.git_spawn` /
   `tui.run_task(kind, data, work)`; the result arrives as `tui.Custom_Event` in
   `handle_custom` (add a `Task_Kind`). Workers must not rely on the UI thread's
   `context.temp_allocator`.
-- Keys are data: add a `Binding` to `BINDINGS` in `app/state.odin` (plus an `Action`)
-  instead of extending a switch; the help bar and `?` popup pick it up. Binding tables
-  can't call procs at package scope — use struct literals (`{key = .Char, char = 'x'}`).
+- Keys are data and user-configurable: add an `Action`, a `KEY_INFO` entry (config name,
+  description, default keys) and, if it should show in the status bar, a `HINT_GROUPS` entry in
+  `app/keys.odin`; the dispatch table, hints and `?` popup are built from them. Never match
+  `Key_Event`s ad hoc outside the text dialogs. The dialog tables (`CONFIRM_BINDINGS` ...) are
+  fixed and use struct literals (`{key = .Char, char = 'x'}`), since tables cannot call procs
+  at package scope.
 - Stateful widgets take app-owned state (`List_State`, `Tabs_State`); paragraphs take
   `paragraph_index` output — index once at load, never per frame.
+- Status rows can be tree folders (`view_folder`): folder rows have no source entry (`view_src` = -1),
+  their key is `dir|<path>`; handle them wherever the selected row is read.
+- List rows may be headers/rules (`List_Item.kind`); never index source data with `list_state.selected`
+  directly, use `view_selected_src` / `view_key` (rows and source entries are not 1:1).
 - UI panes: a pane is a `View_Id` list plus a rect in `Frame`; add keys as `Binding`s and use
   `Modal` (confirm / message) for prompts and long errors instead of the one-line status bar.
 - Git: all git access goes through `src/git` (CLI runner + pure parsers); never call
@@ -93,3 +101,8 @@ bash build.sh bench                                      # perf regression check
   the `Result` in `state.odin`. Parser tests use canned porcelain text; keep a real-repo
   test for anything touching `run`. Porcelain paths are repo-root relative, so jobs run
   with `dir = state.repo_dir`.
+- Library procs must not call `free_all(context.temp_allocator)`: callers keep their own temp
+  allocations alive across calls (this once freed a branch name mid-push). Only the frame loop
+  and worker entry points reset it.
+- Never run interactive child processes: git must not prompt (see `git.init`: no terminal prompt,
+  ssh `BatchMode`). Commit hooks that read the terminal will hang the commit.

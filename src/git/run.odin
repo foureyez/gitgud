@@ -14,6 +14,16 @@ init :: proc() {
 	os.set_env("GIT_OPTIONAL_LOCKS", "0") // status must not take index.lock and race with stage ops
 	os.set_env("GIT_TERMINAL_PROMPT", "0") // never wait for a password on a TTY we own
 	os.set_env("LC_ALL", "C") // stable, English messages
+
+	// ssh would ask for a passphrase on the controlling terminal, which the TUI
+	// owns. Make it fail instead, unless the user configured their own ssh command.
+	_, has_cmd := os.lookup_env("GIT_SSH_COMMAND", context.temp_allocator)
+	_, has_ssh := os.lookup_env("GIT_SSH", context.temp_allocator)
+	if !has_cmd && !has_ssh {
+		res := run({"config", "--get", "core.sshCommand"})
+		defer run_result_free(&res)
+		if strings.trim_space(res.stdout) == "" { os.set_env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes") }
+	}
 }
 
 // Run_Result is the outcome of one git invocation. stdout/stderr are owned
@@ -28,10 +38,11 @@ Run_Result :: struct {
 // run executes `git <args...>` in `dir` ("" = current directory). Failure to
 // start git is reported as exit_code -1 with the error in stderr.
 run :: proc(args: []string, dir := "", allocator := context.allocator) -> (res: Run_Result) {
-	command := make([]string, len(args) + 1, context.temp_allocator)
+	// Heap, not temp: callers keep their own temp allocations alive across run().
+	command := make([]string, len(args) + 1)
+	defer delete(command)
 	command[0] = "git"
 	copy(command[1:], args)
-	defer free_all(context.temp_allocator)
 
 	state, out, errout, err := os.process_exec(os.Process_Desc{command = command, working_dir = dir}, allocator)
 	if err != nil {

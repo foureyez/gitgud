@@ -197,7 +197,9 @@ test_real_repo :: proc(t: ^testing.T) {
 	for r in cur.refs { if r.name == "feature" { testing.expect(t, r.current && r.upstream == "origin/feature") } }
 	ref_list_free(&cur)
 	testing.expect_value(t, checkout_branch("main", tmp), "")
-	testing.expect(t, checkout_branch("does-not-exist", tmp) != "")
+	bad := checkout_branch("does-not-exist", tmp)
+	testing.expect(t, bad != "")
+	delete(bad)
 	testing.expect_value(t, checkout_detached("v1", tmp), "")
 	st, _ = status_load(tmp)
 	testing.expect_value(t, st.branch, "(detached)")
@@ -214,9 +216,99 @@ test_real_repo :: proc(t: ^testing.T) {
 	testing.expect(t, strings.contains(msg, "overwritten") || strings.contains(msg, "local changes"))
 	delete(msg)
 
+	test_commit_push_pull(t, tmp, bare)
+
 	tags, _ := refs_load(.Tag, tmp)
 	testing.expect_value(t, len(tags.refs), 1)
 	testing.expect_value(t, tags.refs[0].name, "v1")
 	testing.expect_value(t, tags.refs[0].subject, "release one")
 	ref_list_free(&tags)
+}
+
+// commit / push / pull against a bare "remote" and a second clone.
+@(private = "file")
+test_commit_push_pull :: proc(t: ^testing.T, tmp, bare: string) {
+	write :: proc(dir, name, text: string) { _ = os.write_entire_file_from_string(fmt.tprintf("%s/%s", dir, name), text) }
+	subject_on :: proc(git_dir, ref: string) -> string {
+		res := run({"--git-dir", git_dir, "log", "-1", "--format=%s%n%b", ref})
+		defer run_result_free(&res)
+		return strings.clone(strings.trim_space(res.stdout), context.temp_allocator)
+	}
+	testing.expect(t, sh(tmp, "checkout", "-q", "main"))
+	testing.expect(t, sh(tmp, "checkout", "-q", "--", "a.txt")) // drop the dirty edit from the earlier check
+
+	// Nothing staged: git refuses and we get its message.
+	_, nerr := commit("empty", "", tmp)
+	testing.expect(t, nerr != "")
+	delete(nerr)
+
+	write(tmp, "c.txt", "committed\n")
+	testing.expect(t, sh(tmp, "add", "c.txt"))
+	hash, cerr := commit("add c", "longer description\nsecond line", tmp)
+	testing.expect_value(t, cerr, "")
+	testing.expect(t, len(hash) >= 7)
+	delete(hash)
+	msg := subject_on(fmt.tprintf("%s/.git", tmp), "HEAD")
+	testing.expect(t, strings.has_prefix(msg, "add c"))
+	testing.expect(t, strings.contains(msg, "second line"))
+
+	// Push: the branch tracks origin/main, so a plain push publishes the commit.
+	text, perr := push_current(tmp)
+	testing.expect_value(t, perr, "")
+	testing.expect(t, strings.contains(text, "main"))
+	delete(text)
+	delete(perr)
+	testing.expect(t, strings.has_prefix(subject_on(bare, "main"), "add c"))
+
+	// A new branch without upstream is published and set to track.
+	testing.expect(t, sh(tmp, "checkout", "-q", "-b", "fresh"))
+	write(tmp, "d.txt", "d\n")
+	testing.expect(t, sh(tmp, "add", "d.txt"))
+	h2, _ := commit("on fresh", "", tmp)
+	delete(h2)
+	text, perr = push_current(tmp)
+	testing.expect_value(t, perr, "")
+	testing.expect(t, strings.contains(text, "tracking"))
+	delete(text)
+	testing.expect(t, has_upstream(tmp))
+	testing.expect(t, sh(tmp, "checkout", "-q", "main"))
+
+	// Pull: another clone pushes, we fast-forward.
+	clone, _ := os.make_directory_temp("", "gitgud-clone-*", context.allocator)
+	defer {
+		os.remove_all(clone)
+		delete(clone)
+	}
+	testing.expect(t, sh(clone, "clone", "-q", bare, "."))
+	testing.expect(t, sh(clone, "config", "user.email", "o@example.com"))
+	testing.expect(t, sh(clone, "config", "user.name", "Other"))
+	testing.expect(t, sh(clone, "config", "commit.gpgsign", "false"))
+	write(clone, "e.txt", "from clone\n")
+	testing.expect(t, sh(clone, "add", "e.txt"))
+	testing.expect(t, sh(clone, "commit", "-q", "-m", "from clone"))
+	testing.expect(t, sh(clone, "push", "-q"))
+
+	text, perr = pull_current(.FF_Only, tmp)
+	testing.expect_value(t, perr, "")
+	delete(text)
+	testing.expect(t, strings.has_prefix(subject_on(fmt.tprintf("%s/.git", tmp), "HEAD"), "from clone"))
+	text, _ = pull_current(.FF_Only, tmp)
+	testing.expect_value(t, text, "Already up to date")
+	delete(text)
+
+	// Diverged history cannot fast-forward: the strategy is respected and the error surfaces.
+	write(tmp, "f.txt", "local\n")
+	testing.expect(t, sh(tmp, "add", "f.txt"))
+	h3, _ := commit("local only", "", tmp)
+	delete(h3)
+	write(clone, "g.txt", "g\n")
+	testing.expect(t, sh(clone, "add", "g.txt"))
+	testing.expect(t, sh(clone, "commit", "-q", "-m", "remote only"))
+	testing.expect(t, sh(clone, "push", "-q"))
+	_, ferr := pull_current(.FF_Only, tmp)
+	testing.expect(t, ferr != "")
+	delete(ferr)
+	text, perr = pull_current(.Merge, tmp)
+	testing.expect_value(t, perr, "")
+	delete(text)
 }

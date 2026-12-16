@@ -189,6 +189,8 @@ src/git/
 ├── stash.odin    stash list → Stash_List
 ├── refs.odin     for-each-ref → Ref_List (local then remote branches; tags)
 ├── checkout.odin switch branch / detach on a tag / create a tracking branch
+├── commit.odin   commit staged changes (subject + optional body)
+├── remote.odin   push_current (sets upstream when missing), pull_current (ff-only / merge / rebase)
 └── git_test.odin canned-output parser tests + a real temp-repo test
 ```
 
@@ -206,16 +208,63 @@ UI thread ◄── Custom_Event{Result} ◄── post_event ◄─────
 handle_custom: apply_list / apply_detail (drops results whose seq is stale)
 ```
 
-Three tabs (Status, Branches, Stash) map onto five data views (`View_Id`).
-The Branches tab is a three-pane screen: the refs list (top-left, with a
-Branches | Tags sub-tab bar), the commits of the *selected ref* (bottom-left)
-and the diff of the selected commit (right). `app_tick` retargets the Commits
-view whenever the ref selection changes (`retarget_commits`): it resets the view,
-and a sequence number drops results for a ref you already moved off.
-`list_view_id` / `detail_view_id` say which view each pane shows, so `j/k`,
+Two tabs (Status, Branches) map onto five data views (`View_Id`). Both tabs share one
+layout: a left column of two stacked lists over the diff on the right.
+
+- **Status:** changes (top) over stashes (bottom). `[` / `]` move focus between the two
+  lists; the diff pane shows whichever was focused last (`stash_focus`), so a stash's patch
+  stays visible while you scroll it. The changes list has the stage / fold / commit keys;
+  the stash list is browse-only for now.
+- **Branches:** the refs list (top, with a Branches | Tags sub-tab bar) over the commits of
+  the *selected ref*, with the diff of the selected commit on the right. `app_tick`
+  retargets the Commits view whenever the ref selection changes (`retarget_commits`): it
+  resets the view, and a sequence number drops results for a ref you already moved off.
+
+The pane names are `List` (upper), `Lower` and `Detail`. `list_view_id` / `lower_view_id` / `detail_view_id` say which view each pane shows, so `j/k`,
 the wheel and rendering all go through them.
 
-`Enter` runs a `Checkout` job: local branch → switch, tag → `checkout --detach`,
+The refs list separates local from remote branches with a rule and a "Remote Branches" label. These are
+`List_Item`s with `kind = .Header` / `.Rule`: drawn but never selectable, skipped by
+`list_step` and ignored by clicks. Because rows no longer map 1:1 to source entries,
+`View.src` maps row → source index (`view_src`); always go through it.
+
+With `status_view = tree` (config) the Status list groups changes by folder
+(`build_status_tree`): folders first, then files, one row per folder showing a
+recursive count and whether anything below it is unstaged. Folder rows are
+selectable: `View.folders[row]` holds the folder path (`view_folder`), `Space`
+stages or unstages the whole folder with a `dir/` pathspec (`git add` / `git reset`
+cover everything inside, untracked files included), `←`/`→` fold it
+(`View.collapsed`), and the detail pane lists the files below it. `flat` keeps one
+row per file. The mode is applied once at startup (`app_apply_config`).
+
+**Keys are data, and configurable.** `KEY_INFO` lists every action with its config
+name and default keys; `config_parse` reads `key.<name> = ...` lines; `keymap_build`
+merges them (user keys win conflicts, problems become warnings logged at startup) into
+the dispatch table, the status-bar hints and the help popup, so nothing is hard-coded
+twice. The dialog tables (`CONFIRM_BINDINGS` ...) stay fixed.
+
+**Text input.** `tui.Text_Edit` is the library's editable buffer (cursor, wrapping,
+Ctrl+A/E/U/K/W, multi-line, paste) drawn with a reversed-cell cursor; the commit form is
+two of them. The form is a `Modal` of kind `.Commit` that handles raw keys itself
+(`handle_commit_key`), stays open while git runs, and keeps its text if the commit fails.
+`c`, `P`, `p` run `Commit` / `Push` / `Pull` jobs like any other task; a second push/pull
+waits for the first (`remote_busy`).
+
+**Activity label.** Every background job is started with `run_job`, which records an
+`Activity{kind, view}`; `handle_custom` removes it when the result arrives. The status bar
+(`activity_label`) shows the highest-priority running job (user actions beat loads) plus
+`+N` for the rest, followed by the version (`GITGUD_VERSION`, injected by `release.yml`).
+
+**Navigation model.** `1` / `2` pick the top-level tab (focus resets to the upper list).
+`Tab` / `Shift+Tab` (`pane_next` / `pane_prev`) toggle focus between the two stacked lists on
+the left and never enter the diff. `Enter` (`focus_in`) moves inward one pane (list → diff on
+Status; refs → commits → diff on Branches, where entering the commits pane jumps to the latest
+commit); `Esc` moves back out, and `Tab` from the diff returns to the upper list. `Space` is
+the single "act on the selection" key (`Activate`): stage / unstage on Status, checkout on
+Branches; `a` stages or unstages everything; `←`/`→` fold and unfold tree folders; `[` / `]`
+switch lists (Status) or Branches / Tags (Branches).
+
+Checkout (`Space` on a ref) runs a `Checkout` job: local branch → switch, tag → `checkout --detach`,
 remote branch → a confirmation `Modal` first (create a tracking branch, or switch
 if the local one exists). A failed checkout opens a message modal with git's own
 text; success reloads every loaded view. Modals take all keys while open (their
@@ -240,6 +289,7 @@ src/app/
 ├── render.odin         Colour palette, compute_frame + render_frame, status bar
 ├── config.odin         Config struct, `key = value` parser for <config_dir>/config
 ├── logging.odin        logging_init/shutdown: file logger on <config_dir>/gitgud.log
+├── keys.odin           KEY_INFO (config names, defaults), key parser, Keymap build, help hints
 ├── paths_posix.odin    config_dir(): $XDG_CONFIG_HOME/gitgud or ~/.config/gitgud
 ├── paths_windows.odin  config_dir(): %APPDATA%\gitgud
 └── app_test.odin       colorizer, age formatting, selection-across-reload tests

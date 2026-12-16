@@ -14,6 +14,9 @@ Task_Kind :: enum int {
 	Detail, // load the detail text for the selected row
 	Stage, // stage or unstage one path
 	Checkout, // switch branch / check out a tag / create a tracking branch
+	Commit, // commit the staged changes
+	Push, // push the checked-out branch
+	Pull, // pull the checked-out branch
 }
 
 // Checkout_Mode selects how a Checkout job moves HEAD.
@@ -37,6 +40,9 @@ Job :: struct {
 	source:    git.Diff_Source,
 	unstage:   bool,
 	mode:      Checkout_Mode,
+	subject:   string, // Commit
+	body:      string, // Commit: optional description
+	strategy:  git.Pull_Strategy, // Pull
 }
 
 // Detail is a finished, indexed detail view built off the UI thread.
@@ -75,6 +81,8 @@ job_clone :: proc(job: Job) -> Job {
 	j.path = strings.clone(job.path)
 	j.orig_path = strings.clone(job.orig_path)
 	j.ref = strings.clone(job.ref)
+	j.subject = strings.clone(job.subject)
+	j.body = strings.clone(job.body)
 	return j
 }
 
@@ -84,6 +92,8 @@ job_free :: proc(j: ^Job) {
 	delete(j.path)
 	delete(j.orig_path)
 	delete(j.ref)
+	delete(j.subject)
+	delete(j.body)
 	j^ = {}
 }
 
@@ -129,6 +139,12 @@ job_worker :: proc(data: rawptr) -> rawptr {
 			res.err = git.checkout_track(j.path, j.ref, j.dir)
 			res.text = fmt.aprintf("Created '%s' tracking '%s'", j.path, j.ref)
 		}
+	case .Commit:
+		res.text, res.err = git.commit(j.subject, j.body, j.dir)
+	case .Push:
+		res.text, res.err = git.push_current(j.dir)
+	case .Pull:
+		res.text, res.err = git.pull_current(j.strategy, j.dir)
 	}
 	return res
 }

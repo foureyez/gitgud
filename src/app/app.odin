@@ -15,7 +15,9 @@ run :: proc() {
 	context.assertion_failure_proc = tui.assertion_failure_proc
 
 	// context is scoped: assigning logger here persists for run() and its callees.
-	logger, log_ok := logging_init()
+	cfg := config_init()
+	defer config_destroy(&cfg)
+	logger, log_ok := logging_init(cfg)
 	context.logger = logger
 	defer if log_ok { logging_shutdown(logger) }
 
@@ -31,6 +33,7 @@ run :: proc() {
 	defer tui.destroy(&term)
 
 	app_state := app_init()
+	app_apply_config(&app_state, &cfg)
 	defer app_destroy(&app_state)
 
 	app_tick(&app_state) // starts the first async loads

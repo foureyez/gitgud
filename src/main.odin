@@ -25,9 +25,9 @@ report_allocations :: proc(track: ^mem.Tracking_Allocator) {
 	leaks := len(track.allocation_map)
 	bad := len(track.bad_free_array)
 
-	fmt.eprintfln("\n=== allocation report: %d leak(s), %d bad free(s) ===", leaks, bad)
 	if leaks == 0 && bad == 0 { return }
 
+	fmt.eprintfln("\n=== allocation report: %d leak(s), %d bad free(s) ===", leaks, bad)
 	total := 0
 	for _, entry in track.allocation_map {
 		fmt.eprintfln("  leak %v bytes at %v", entry.size, entry.location)

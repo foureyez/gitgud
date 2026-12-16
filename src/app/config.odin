@@ -1,14 +1,17 @@
 package app
 
+import "core:fmt"
 import "core:log"
 import "core:os"
 import "core:path/filepath"
 import "core:strconv"
 import "core:strings"
 
+import "../git"
+
 CONFIG_NAME :: "config"
 
-DEFAULT_CONFIG :: `# gitgud configuration — key = value, '#' comments.
+DEFAULT_CONFIG_HEAD :: `# gitgud configuration — key = value, '#' comments.
 
 # Verbosity of the log written to gitgud.log in this directory.
 # One of: off, debug, info, warn, error
@@ -17,12 +20,61 @@ log_level = info
 # When gitgud.log exceeds this many bytes it is rotated to gitgud.log.1
 # (older backups shift to .2, .3; .3 is dropped).
 log_max_size = 1048576
+
+# How the Status tab lists changed files.
+# tree: grouped by folder; Space on a folder stages/unstages everything in it,
+#       Left/Right fold/unfold it.
+# flat: one row per file with its full path.
+status_view = tree
+
+# How the pull key integrates remote changes.
+# ff-only: fast-forward or fail (never creates merges)   merge   rebase
+pull_strategy = ff-only
+
+# Keyboard shortcuts: key.<action> = key, key, ...
+# A key is a character (j, G, ?) or a name: space enter esc tab backtab backspace
+# delete insert up down left right pgup pgdn home end f1..f12 comma plus.
+# Prefix modifiers with +: ctrl+z, alt+x, shift+up. Use "none" to unbind.
+# Uncomment a line to change it (shown here with its default). Keys you set win
+# over another action's default; the text dialogs keep fixed keys.
 `
 
 Config :: struct {
-	log_level:    log.Level,
-	log_enabled:  bool,
-	log_max_size: i64,
+	log_level:     log.Level,
+	log_enabled:   bool,
+	log_max_size:  i64,
+	status_tree:   bool, // Status tab as a folder tree (false: flat list)
+	pull_strategy: git.Pull_Strategy,
+	keys:          [Action]string, // key.<action> overrides (owned)
+	key_set:       [Action]bool,
+	warnings:      [dynamic]string, // problems found while reading (owned); logged once the logger exists
+}
+
+config_destroy :: proc(cfg: ^Config) {
+	for k in cfg.keys { delete(k) }
+	for w in cfg.warnings { delete(w) }
+	delete(cfg.warnings)
+	cfg^ = {}
+}
+
+// default_config_text is the file written on first run; the key section is
+// generated from KEY_INFO so it can never drift from the real defaults.
+default_config_text :: proc() -> string {
+	sb := strings.builder_make(context.temp_allocator)
+	strings.write_string(&sb, DEFAULT_CONFIG_HEAD)
+	for info in KEY_INFO {
+		if info.name == "" { continue }
+		fmt.sbprintf(&sb, "# key.%s = %s\n", info.name, info.keys)
+	}
+	return strings.to_string(sb)
+}
+
+// config_init creates the config directory (when missing) and loads the
+// config, writing the default file on first run.
+config_init :: proc() -> Config {
+	dir := config_dir(context.temp_allocator)
+	if dir != "" { _ = os.make_directory_all(dir) } // an existing directory is fine
+	return config_load()
 }
 
 // config_load reads <config_dir>/config. When the file is missing the default
@@ -33,6 +85,7 @@ config_load :: proc() -> Config {
 		log_level    = .Info,
 		log_enabled  = true,
 		log_max_size = 1 << 20,
+		status_tree  = true,
 	}
 
 	dir := config_dir(context.temp_allocator)
@@ -41,11 +94,17 @@ config_load :: proc() -> Config {
 
 	data, err := os.read_entire_file(path, context.temp_allocator)
 	if err != nil {
-		_ = os.write_entire_file_from_string(path, DEFAULT_CONFIG)
+		_ = os.write_entire_file_from_string(path, default_config_text())
 		return cfg
 	}
+	return config_parse(string(data), cfg)
+}
 
-	for raw in strings.split_lines(string(data), context.temp_allocator) {
+// config_parse applies `key = value` lines of `text` on top of `cfg`.
+// Problems are collected in cfg.warnings instead of aborting.
+config_parse :: proc(text: string, base: Config) -> Config {
+	cfg := base
+	for raw in strings.split_lines(text, context.temp_allocator) {
 		line := strings.trim_space(raw)
 		if line == "" || line[0] == '#' { continue }
 		key, _, value := strings.partition(line, "=")
@@ -57,6 +116,24 @@ config_load :: proc() -> Config {
 				cfg.log_enabled = true
 			} else if strings.equal_fold(value, "off") {
 				cfg.log_enabled = false
+			}
+		} else if key == "status_view" {
+			switch {
+			case strings.equal_fold(value, "tree"): cfg.status_tree = true
+			case strings.equal_fold(value, "flat"): cfg.status_tree = false
+			}
+		} else if key == "pull_strategy" {
+			if s, ok := git.pull_strategy_parse(value); ok {
+				cfg.pull_strategy = s
+			} else {
+				append(&cfg.warnings, fmt.aprintf("pull_strategy = %s: expected ff-only, merge or rebase", value))
+			}
+		} else if strings.has_prefix(key, "key.") {
+			if a, ok := action_by_name(key[len("key."):]); ok {
+				delete(cfg.keys[a])
+				cfg.keys[a], cfg.key_set[a] = strings.clone(value), true
+			} else {
+				append(&cfg.warnings, fmt.aprintf("%s: unknown action", key))
 			}
 		} else if key == "log_max_size" {
 			if size, ok := strconv.parse_int(value, 10); ok && size > 0 {

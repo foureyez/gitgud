@@ -216,16 +216,20 @@ detail requests, stale results dropped by sequence number.
 
 | File | Responsibility |
 |------|---------------|
-| `views.odin`    | `Tab` (Status, Branches, Stash), `Ref_Tab` (Branches, Tags), `View_Id`, `View` per data view (rows, selection, detail), selection kept across reloads by key |
+| `views.odin`    | `Tab` (Status = changes + stashes, Branches = refs + commits), `Ref_Tab` (Branches, Tags), `View_Id`, `View` per data view (rows, selection, detail), selection kept across reloads by key |
 | `tasks.odin`    | `Job`/`Result`, `spawn`, worker: runs git, parses, colours and indexes off the UI thread |
 | `diffcolor.odin`| Diff line styling |
 | `state.odin`    | Bindings, `app_tick` (resolve repo → lazy load → coalesced detail request), result handlers |
 
-The Branches tab is one screen: refs (top-left, Branches|Tags), commits of the selected ref (bottom-left), diff of the selected commit (right). `Enter` on a local branch switches, on a tag checks out detached, on a remote branch asks to create a tracking branch; failures show git's message in a dialog.
+The Branches tab is one screen: refs (top-left, Branches|Tags), commits of the selected ref (bottom-left), diff of the selected commit (right). `Space` on a local branch switches, on a tag checks out detached, on a remote branch asks to create a tracking branch; failures show git's message in a dialog.
 
-Keys: `1-3` tabs, `[`/`]` refs/tags, `Enter` checkout, `j/k` move, `Space` stage/unstage, `r` refresh the active tab, `Tab` focus, `?` help.
+Status tab: `status_view = tree|flat` in config; in tree view `Space` on a folder stages/unstages everything inside it and `←`/`→` fold it.
 
-Not done yet (later): commit, create / delete / rename branches, discard, hunk staging, a
+Keys: `1`/`2` tabs, `Tab`/`Shift+Tab` panes, `Enter`/`Esc` focus in/out, `[`/`]` refs/tags, `Space` act (stage / checkout), `a` stage all, `j/k` move, `r` refresh the active tab, `?` help.
+
+Commit (`c`, form with subject + description), push (`P`) and pull (`p`, `pull_strategy`) run as background jobs, and every key is remappable via `key.<action>` config lines.
+
+Not done yet (later): amend / sign-off, force-push, create / delete / rename branches, discard, hunk staging, a
 filesystem watcher (Phase 3), cancelling in-flight tasks.
 
 ---

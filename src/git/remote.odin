@@ -1,0 +1,91 @@
+package git
+
+import "core:strings"
+
+// Pull_Strategy is how `pull` integrates remote changes.
+Pull_Strategy :: enum {
+	FF_Only, // fast-forward or fail: never creates a merge or rewrites history
+	Merge, // merge, without opening an editor
+	Rebase,
+}
+
+// current_branch returns the checked-out branch name, "" when HEAD is detached.
+current_branch :: proc(dir := "", allocator := context.allocator) -> string {
+	res := run({"symbolic-ref", "--short", "-q", "HEAD"}, dir, allocator)
+	defer run_result_free(&res, allocator)
+	if !res.ok { return "" }
+	return strings.clone(strings.trim_space(res.stdout), allocator)
+}
+
+@(private)
+has_upstream :: proc(dir: string) -> bool {
+	res := run({"rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"}, dir)
+	defer run_result_free(&res)
+	return res.ok
+}
+
+// default_remote picks "origin" when present, otherwise the first remote.
+@(private)
+default_remote :: proc(dir: string, allocator := context.allocator) -> string {
+	res := run({"remote"}, dir)
+	defer run_result_free(&res)
+	first := ""
+	rest := res.stdout
+	for line in strings.split_lines_iterator(&rest) {
+		name := strings.trim_space(line)
+		if name == "" { continue }
+		if name == "origin" { return strings.clone(name, allocator) }
+		if first == "" { first = name }
+	}
+	return strings.clone(first, allocator)
+}
+
+// push_current pushes every local commit of the checked-out branch. A branch
+// without an upstream is published to the default remote and set to track it.
+// Returns a one-line summary, or git's error text.
+push_current :: proc(dir := "", allocator := context.allocator) -> (text: string, err: string) {
+	branch := current_branch(dir, context.temp_allocator)
+	if branch == "" { return "", strings.clone("HEAD is detached: check out a branch to push", allocator) }
+
+	res: Run_Result
+	summary: string
+	if has_upstream(dir) {
+		res = run({"push"}, dir, allocator)
+		summary = strings.concatenate({"Pushed '", branch, "'"}, allocator)
+	} else {
+		remote := default_remote(dir, context.temp_allocator)
+		if remote == "" { return "", strings.clone("No remote configured", allocator) }
+		res = run({"push", "--set-upstream", remote, branch}, dir, allocator)
+		summary = strings.concatenate({"Pushed '", branch, "' to ", remote, " (now tracking)"}, allocator)
+	}
+	defer run_result_free(&res, allocator)
+	if !res.ok {
+		delete(summary, allocator)
+		return "", error_text(res, allocator)
+	}
+	return summary, ""
+}
+
+// pull_current updates the checked-out branch from its upstream.
+pull_current :: proc(strategy: Pull_Strategy, dir := "", allocator := context.allocator) -> (text: string, err: string) {
+	args: []string
+	switch strategy {
+	case .FF_Only: args = {"pull", "--ff-only"}
+	case .Merge: args = {"pull", "--no-rebase", "--no-edit"}
+	case .Rebase: args = {"pull", "--rebase"}
+	}
+	res := run(args, dir, allocator)
+	defer run_result_free(&res, allocator)
+	if !res.ok { return "", error_text(res, allocator) }
+	if strings.contains(res.stdout, "Already up to date") { return strings.clone("Already up to date", allocator), "" }
+	return strings.clone("Pulled the latest changes", allocator), ""
+}
+
+pull_strategy_parse :: proc(s: string) -> (Pull_Strategy, bool) {
+	switch {
+	case strings.equal_fold(s, "ff-only"), strings.equal_fold(s, "ff_only"): return .FF_Only, true
+	case strings.equal_fold(s, "merge"): return .Merge, true
+	case strings.equal_fold(s, "rebase"): return .Rebase, true
+	}
+	return {}, false
+}

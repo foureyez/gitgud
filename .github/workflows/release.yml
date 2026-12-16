@@ -60,11 +60,15 @@ jobs:
 
       - name: Build (Linux / macOS)
         if: runner.os != 'Windows'
+        env:
+          GITGUD_VERSION: ${{ github.ref_name }}
         run: bash build.sh release
 
       - name: Build (Windows)
         if: runner.os == 'Windows'
         shell: cmd
+        env:
+          GITGUD_VERSION: ${{ github.ref_name }}
         run: build.bat release
 
       - name: Package (Linux / macOS)

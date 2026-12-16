@@ -72,3 +72,197 @@ test_local_name :: proc(t: ^testing.T) {
 	testing.expect_value(t, local_name("origin/feature/login"), "feature/login")
 	testing.expect_value(t, local_name("noslash"), "noslash")
 }
+
+@(test)
+test_branch_sections :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	v: View
+	defer view_destroy(&v)
+
+	raw := strings.clone(
+		"refs/heads/main\x1fmain\x1fa\x1f*\x1f\x1f\x1f2\x1fs\n" +
+		"refs/heads/dev\x1fdev\x1fb\x1f \x1f\x1f\x1f1\x1fs\n" +
+		"refs/remotes/origin/main\x1forigin/main\x1fa\x1f \x1f\x1f\x1f2\x1fs\n",
+	)
+	view_set_source(&v, git.refs_parse(raw))
+
+	// rule / main / dev / Remote Branches / rule / origin/main (no label for local branches)
+	testing.expect_value(t, len(v.items), 6)
+	testing.expect_value(t, v.items[0].kind, tui.Item_Kind.Rule)
+	testing.expect_value(t, v.items[3].kind, tui.Item_Kind.Header)
+	testing.expect_value(t, v.items[3].text, "Remote Branches")
+	testing.expect_value(t, v.items[4].kind, tui.Item_Kind.Rule)
+	testing.expect_value(t, v.items[5].text, "origin/main")
+	for it in v.items { testing.expect(t, it.text != "Local Branches") }
+
+	// The selection starts on a real row and maps back to the right ref.
+	testing.expect_value(t, v.list_state.selected, 1)
+	testing.expect_value(t, view_selected_src(&v), 0)
+	testing.expect_value(t, view_key(&v, 5), "refs/remotes/origin/main")
+	testing.expect_value(t, view_key(&v, 3), "") // headers have no key
+	testing.expect_value(t, view_row_of_src(&v, 2), 5)
+
+	tui.list_step(v.items, &v.list_state, 2) // main -> dev -> (header, rule) -> origin/main
+	testing.expect_value(t, v.list_state.selected, 5)
+
+	// Only remotes: no leading rule, the label comes first.
+	only := git.refs_parse(strings.clone("refs/remotes/origin/main\x1forigin/main\x1fa\x1f \x1f\x1f\x1f2\x1fs\n"))
+	view_set_source(&v, only)
+	testing.expect_value(t, len(v.items), 3)
+	testing.expect_value(t, v.items[0].kind, tui.Item_Kind.Header)
+	testing.expect_value(t, v.list_state.selected, 2)
+}
+
+tree_status :: proc() -> git.Status {
+	raw := strings.concatenate(
+		{
+			"1 .M N... 1 1 1 a b src/app/a.odin\x00",
+			"1 M. N... 1 1 1 a b src/app/b.odin\x00",
+			"1 .M N... 1 1 1 a b README.md\x00",
+			"1 M. N... 1 1 1 a b top/x.txt\x00",
+			"? src/tui/new.odin\x00",
+		},
+	)
+	return git.status_parse(raw)
+}
+
+@(private = "file")
+row_texts :: proc(v: ^View) -> []string {
+	out := make([]string, len(v.items), context.temp_allocator)
+	for it, i in v.items { out[i] = strings.trim_space(it.text) }
+	return out
+}
+
+@(test)
+test_status_tree_rows :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	v: View
+	v.tree = true
+	defer view_destroy(&v)
+	view_set_source(&v, tree_status())
+
+	// Folders come first (alphabetical), files after; counts are recursive.
+	// Rows are trimmed here: nesting is shown by leading spaces.
+	rows := row_texts(&v)
+	want := []string {
+		"▾ src/ (3)",
+		"▾ app/ (2)",
+		"M a.odin",
+		"M b.odin",
+		"▾ tui/ (1)",
+		"?? new.odin",
+		"▾ top/ (1)",
+		"M x.txt",
+		"M README.md",
+	}
+	testing.expect_value(t, len(rows), len(want))
+	for w, i in want {
+		words := strings.fields(rows[i], context.temp_allocator)
+		testing.expect_value(t, strings.join(words, " ", context.temp_allocator), w)
+	}
+
+	// The status column stays put; names indent with their depth.
+	name_col :: proc(text, name: string) -> int { return strings.index(text, name) }
+	testing.expect_value(t, name_col(v.items[2].text, "a.odin"), 3 + 4) // "XY " + two levels
+	testing.expect_value(t, name_col(v.items[7].text, "x.txt"), 3 + 2) // one level
+	testing.expect_value(t, name_col(v.items[8].text, "README.md"), 3) // top level
+
+	// Folder rows have no source entry; file rows map back to theirs.
+	testing.expect_value(t, view_folder(&v, 0), "src")
+	testing.expect_value(t, view_folder(&v, 1), "src/app")
+	testing.expect_value(t, view_src(&v, 0), -1)
+	testing.expect(t, view_src(&v, 2) >= 0)
+	testing.expect_value(t, view_key(&v, 1), "dir|src/app")
+
+	// Folder colour: src/app has an unstaged file, top/ is fully staged.
+	testing.expect_value(t, v.items[1].style, STYLE_CHANGED)
+	testing.expect_value(t, v.items[6].style, STYLE_STAGED)
+
+	// The selection starts on the first row and never needs a header skip.
+	testing.expect_value(t, v.list_state.selected, 0)
+}
+
+@(test)
+test_status_tree_fold :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	v: View
+	v.tree = true
+	defer view_destroy(&v)
+	view_set_source(&v, tree_status())
+	total := len(v.items)
+
+	v.list_state.selected = 1 // src/app
+	view_toggle_folder(&v, "src/app")
+	testing.expect_value(t, len(v.items), total - 2) // a.odin, b.odin hidden
+	testing.expect(t, strings.contains(v.items[1].text, "▸"))
+	testing.expect_value(t, view_key(&v, v.list_state.selected), "dir|src/app") // selection followed the folder
+
+	v.list_state.selected = 0 // fold the parent: everything below disappears
+	view_toggle_folder(&v, "src")
+	testing.expect_value(t, len(v.items), 4) // src, top, x.txt, README
+	view_toggle_folder(&v, "src") // unfold: the inner fold is remembered
+	testing.expect_value(t, len(v.items), total - 2)
+
+	view_toggle_folder(&v, "src/app")
+	testing.expect_value(t, len(v.items), total)
+}
+
+@(test)
+test_status_flat_unchanged_when_tree_off :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	v: View
+	defer view_destroy(&v)
+	view_set_source(&v, tree_status())
+	testing.expect_value(t, len(v.items), 5)
+	testing.expect_value(t, view_folder(&v, 0), "")
+	testing.expect(t, strings.contains(v.items[0].text, "src/app/a.odin"))
+}
+
+@(test)
+test_path_under :: proc(t: ^testing.T) {
+	testing.expect(t, path_under("src/app/a.odin", "src"))
+	testing.expect(t, path_under("src/app/a.odin", "src/app"))
+	testing.expect(t, !path_under("src/apple.odin", "src/app")) // a prefix is not a folder
+	testing.expect(t, !path_under("src", "src"))
+}
+
+@(test)
+test_activity_label :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	state := app_init()
+	defer app_destroy(&state)
+	testing.expect_value(t, activity_label(&state), "")
+
+	append(&state.activity, Activity{.List, .Status})
+	testing.expect_value(t, activity_label(&state), "⟳ Loading changes…")
+	append(&state.activity, Activity{.Detail, .Commits})
+	testing.expect_value(t, activity_label(&state), "⟳ Loading changes… +1") // lists outrank detail loads
+
+	// A user action takes the label, and the others are counted.
+	append(&state.activity, Activity{.Push, .Status})
+	testing.expect_value(t, activity_label(&state), "⟳ Pushing… +2")
+
+	// Finishing jobs removes exactly one matching entry each.
+	finish_activity(&state, .Push, .Status)
+	finish_activity(&state, .Push, .Status) // no second push: nothing happens
+	testing.expect_value(t, len(state.activity), 2)
+	finish_activity(&state, .List, .Status)
+	testing.expect_value(t, activity_label(&state), "⟳ Loading commit…")
+	finish_activity(&state, .Detail, .Commits)
+	testing.expect_value(t, activity_label(&state), "")
+
+	for k in ([]struct{ k: Task_Kind, want: string }{
+		{.Commit, "⟳ Committing…"}, {.Pull, "⟳ Pulling…"}, {.Checkout, "⟳ Checking out…"},
+		{.Stage, "⟳ Staging…"}, {.Root, "⟳ Opening repository…"},
+	}) {
+		clear(&state.activity)
+		append(&state.activity, Activity{k.k, .Status})
+		testing.expect_value(t, activity_label(&state), k.want)
+	}
+}
+
+@(test)
+test_version_label :: proc(t: ^testing.T) {
+	testing.expect(t, strings.has_prefix(version_label(), "v"))
+	testing.expect(t, len(version_label()) > 1)
+}

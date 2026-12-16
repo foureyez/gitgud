@@ -134,7 +134,7 @@ synthetic_diff :: proc(lines: int) -> (text: string, spans: []tui.Span) {
 	start := 0
 	for end, i in ends {
 		line := text[start:end]
-		style := app.STYLE_DIFF_META if line[0] == '@' else app.STYLE_DIFF_ADD if line[0] == '+' else app.STYLE_DIFF_REM if line[0] == '-' else tui.STYLE_DEFAULT
+		style := app.S.diff_meta if line[0] == '@' else app.S.diff_add if line[0] == '+' else app.S.diff_rem if line[0] == '-' else tui.STYLE_DEFAULT
 		spans[i] = {line, style}
 		start = end
 	}

@@ -94,9 +94,9 @@ cursor by two).
 
 ```
 src/tui/
-├── style.odin             Color, Modifier, Style — ANSI SGR helpers
+├── style.odin             Color (ANSI | RGB), Modifier, Style, colour depth + fallback, hex parsing
 ├── rect.odin              Rect geometry primitive
-├── buffer.odin            Cell, Buffer, display-width aware writes
+├── buffer.odin            Cell (rune + Style_Id), Buffer, display-width aware writes
 ├── layout.odin            Constraint-based layout engine
 ├── terminal.odin          Init/restore, resize, batched ANSI flush, poll_event, suspend
 ├── terminal_posix.odin    termios / ioctl / poll+pipe doorbell (#+build linux, darwin, *bsd)
@@ -114,6 +114,36 @@ src/tui/
 ```
 
 Widgets live in `*_widget.odin`; everything else is core infrastructure.
+
+### Colour and themes
+
+`Color` is a union of the 16 palette colours (`Color_Ansi`), `RGB` and nil (the terminal's
+own colour); enum literals still work (`Style{fg = .Cyan}`). A `Style` is 9 bytes, which would
+double the size of a `Cell`, and because the frame diff is memory-bound (it scans two whole
+buffers every frame) it nearly doubled the diff time too (57 -> 121 us at 400x120). So cells store a
+16-bit `Style_Id` instead: `Style_Table` interns each distinct style once (a hash table with a
+one-entry cache, shared by the terminal's two buffers), `buffer_set` resolves a style to its id,
+and the renderer looks styles up only when the id changes. A `Cell` stays 8 bytes, two cells
+compare with one 64-bit compare, and the benchmark is unchanged by RGB support.
+
+- **Depth.** `Terminal.depth` (`Color_Depth`: 16 / 256 / true colour) comes from
+  `color_depth_detect` (COLORTERM, TERM) and can be forced. `write_color_sgr` is the only place
+  that turns a colour into escape codes: RGB becomes `38;2;r;g;b`, or the nearest xterm
+  256-colour index (`rgb_to_ansi256`: the better of the 6x6x6 cube and the grey ramp), or the
+  nearest of the 16 palette colours (`rgb_to_ansi16`, perceptually weighted).
+- **Base style.** `terminal_set_base(t, Style{fg, bg})` supplies the colours of every cell that
+  leaves them nil, applied while encoding. A theme's background and text colour are set once, so
+  no widget needs to know about the theme and popups that clear a rect pick it up too. Setting
+  it (or the depth) invalidates the previous buffer so the whole screen repaints.
+- **Block focus colour.** `Block.focus_color` replaces the hard-coded cyan of a focused border.
+
+The app side is `app/theme.odin`: a `Theme` is a palette of roles (text, background,
+selection, accent, dim, red, green, yellow, orange, blue, magenta, cyan). `theme_styles` maps
+roles to every style the UI uses (`Styles`, kept in the global `S`, written once at startup
+by `theme_apply`); `theme_base` gives the base style. Adding a theme is one table entry;
+`theme_test.odin` checks every palette for typos (all roles RGB, readable against the
+background, the `dark` flag matching the background). `default` has no RGB at all, so it follows
+the user's terminal theme.
 
 ### Key design decisions
 
@@ -208,17 +238,23 @@ UI thread ◄── Custom_Event{Result} ◄── post_event ◄─────
 handle_custom: apply_list / apply_detail (drops results whose seq is stale)
 ```
 
-One screen, laid out like lazygit: **four lists stacked on the left** (`Panel` = Status,
-Branches, Commits, Stash) and **the diff on the right** (`Panel.Detail`). The five data views
-(`View_Id`) back them: Status, Branches *or* Tags (the `Ref_Tab` switch inside the Branches
-pane), Commits and Stashes. Every list loads at startup; Commits is derived: `app_tick`
+One screen, laid out like [lazygit](https://github.com/jesseduffield/lazygit) (which inspired it): **four lists stacked on the left** (`Panel` = Status,
+Branches, Commits, Stash) and **the diff on the right** (`Panel.Detail`). Six data views
+(`View_Id`) back them: Status, Local, Remote *or* Tags (the `Ref_Tab` tab inside the Branches
+pane), Commits and Stashes. Every list loads at startup (Local is always loaded, because checking
+out a remote branch has to know whether the local one exists); Commits is derived: `app_tick`
 retargets it whenever the ref selected in Branches changes (`retarget_commits`): it resets the
 view, and a sequence number drops results for a ref you already moved off.
 
-- **Accordion.** `pane_constraints` gives the focused pane (or, while the diff has focus, the
-  list the diff belongs to) all the height the others leave, and each other pane
-  `height / (focus_weight + 3)` rows, at least 4. Below 14 rows of height the four share equally.
-  `left_width` and `focus_weight` come from the config.
+- **Fixed heights.** `pane_constraints` gives Status, Branches and Commits equal `Fill(1)`
+  shares of the left column whatever has focus, so panes never jump while you move around. Stash
+  is `STASH_COLLAPSED` (3 rows: borders plus the selected stash) and grows to a third of the
+  column only while the Stash pane, or the diff belonging to it, has focus; its title carries the
+  stash count because a collapsed pane cannot list them.
+- **Maximize (`.`).** With `state.maximized` the context pane's rect is the whole left column and
+  the other three are empty rects (so painting and hit-testing skip them). It is independent of
+  focus: `Tab` / `1`-`4` just move the context pane, the diff keeps working (`Enter`, `Esc`), and
+  `Esc` on a list or `.` again restores the normal layout. `left_width` comes from the config.
 - **What the diff shows.** `detail_view_id`: Status → the selected file's diff; Branches and
   Commits → the Commits view's selected commit (so a focused branch previews its tip); Stash →
   the stash patch. While the diff has focus it keeps showing the list it came from
@@ -233,8 +269,8 @@ view, and a sequence number drops results for a ref you already moved off.
   Branches or Commits). `apply_action` returns early when it is false and the hint bar filters
   by the same function, so what is advertised is exactly what works.
 
-The refs list separates local from remote branches with a rule and a "Remote Branches" label. These are
-`List_Item`s with `kind = .Header` / `.Rule`: drawn but never selectable, skipped by
+The `tui` list widget can also hold section headings: `List_Item`s with `kind = .Header` / `.Rule`
+are drawn but never selectable, skipped by
 `list_step` and ignored by clicks. Because rows no longer map 1:1 to source entries,
 `View.src` maps row → source index (`view_src`); always go through it.
 
@@ -270,7 +306,7 @@ waits for the first (`remote_busy`).
 inward: Status, Commits and Stash go to the diff; Branches goes to that ref's commits at the
 latest one, and `Enter` again to the diff. `Esc` moves back out. `Space` is the single "act on the
 selection" key (`Activate`): stage / unstage in Status, checkout in Branches; `a` stages or unstages
-everything; `←`/`→` fold and unfold tree folders; `[` / `]` switch Branches / Tags.
+everything; `←`/`→` fold and unfold tree folders; `[` / `]` move between the Local / Remote / Tags tabs.
 
 Checkout (`Space` on a ref) runs a `Checkout` job: local branch → switch, tag → `checkout --detach`,
 remote branch → a confirmation `Modal` first (create a tracking branch, or switch

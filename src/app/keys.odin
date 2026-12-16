@@ -24,10 +24,11 @@ KEY_INFO := #partial [Action]Key_Info {
 	.Pane_Next   = {"pane_next", "focus the next pane", "tab"},
 	.Pane_Prev   = {"pane_prev", "focus the previous pane", "backtab"},
 	.Zoom        = {"zoom", "toggle the full-screen diff", "z"},
+	.Maximize    = {"maximize", "maximize the focused list (Tab / 1-4 then switch lists, still maximized)", "."},
 	.Focus_In    = {"focus_in", "move focus right / into the diff", "enter"},
 	.Focus_Out   = {"focus_out", "move focus back", "esc"},
-	.Sub_Prev    = {"refs_prev", "Branches pane: previous tab (branches / tags)", "["},
-	.Sub_Next    = {"refs_next", "Branches pane: next tab (branches / tags)", "]"},
+	.Sub_Prev    = {"refs_prev", "Branches pane: previous tab (local / remote / tags)", "["},
+	.Sub_Next    = {"refs_next", "Branches pane: next tab (local / remote / tags)", "]"},
 	.Up          = {"up", "move up", "k, up"},
 	.Down        = {"down", "move down", "j, down"},
 	.Page_Up     = {"page_up", "page up", "pgup"},
@@ -68,7 +69,8 @@ HINT_GROUPS := []Hint_Group {
 	{{.Push}, "push", ""},
 	{{.Pull}, "pull", ""},
 	{{.Fold, .Unfold}, "fold", "/"},
-	{{.Sub_Prev, .Sub_Next}, "refs/tags", " "},
+	{{.Sub_Prev, .Sub_Next}, "tab", " "},
+	{{.Maximize}, "maximize", ""}, // reads "restore" while maximized (see hint_bindings)
 	{{.Zoom}, "zoom", ""},
 	{{.Refresh}, "refresh", ""},
 }

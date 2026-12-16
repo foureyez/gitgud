@@ -11,7 +11,7 @@ import "../tui"
 // (in the order they appear) and the diff on the right.
 Panel :: enum {
 	Status, // changed files
-	Branches, // local + remote branches, or tags (see Ref_Tab)
+	Branches, // local branches, remote branches or tags (see Ref_Tab)
 	Commits, // commits of the branch selected in Branches
 	Stash,
 	Detail, // the right-hand diff
@@ -35,6 +35,7 @@ Action :: enum {
 	Pane_Next, // focus the next / previous list pane
 	Pane_Prev,
 	Zoom, // toggle the full-screen diff
+	Maximize, // toggle: the focused list takes the whole left column
 	Focus_In, // move focus one pane inward (list -> commits -> diff)
 	Focus_Out, // and back out
 	Sub_Prev, // Branches pane: switch between branches and tags
@@ -145,10 +146,10 @@ App_State :: struct {
 	views:         [View_Id]View,
 	focus:         Panel,
 	detail_from:   Panel, // the list pane the diff shows when the diff itself has focus
-	refs_tab:      Ref_Tab, // what the Branches pane lists
+	refs_tab:      Ref_Tab, // which tab the Branches pane shows
 	zoom:          bool, // the diff fills the screen
+	maximized:     bool, // the focused list fills the left column (Tab / 1-4 switch which one)
 	left_width:    int, // percent of the screen taken by the left column
-	focus_weight:  int, // how much taller the focused left pane is than the others
 	repo:          Repo_State,
 	repo_dir:      string, // owned; the repository top-level directory
 	title:         string, // owned; outer frame title (branch, ahead/behind)
@@ -171,7 +172,7 @@ App_State :: struct {
 // app_init builds an empty state; nothing is loaded until app_tick runs, so
 // tests and the bench never spawn git.
 app_init :: proc() -> App_State {
-	state := App_State{focus = .Status, detail_from = .Status, left_width = 38, focus_weight = 3}
+	state := App_State{focus = .Status, detail_from = .Status, left_width = 38}
 	state.keymap = keymap_build({}, {})
 	return state
 }
@@ -181,7 +182,6 @@ app_apply_config :: proc(state: ^App_State, cfg: ^Config) {
 	state.views[.Status].tree = cfg.status_tree
 	state.pull_strategy = cfg.pull_strategy
 	state.left_width = cfg.left_width
-	state.focus_weight = cfg.focus_weight
 
 	keymap_destroy(&state.keymap)
 	state.keymap = keymap_build(cfg.keys, cfg.key_set)
@@ -203,7 +203,12 @@ app_destroy :: proc(state: ^App_State) {
 
 // ref_view_id is the view shown in the Branches pane.
 ref_view_id :: proc(state: ^App_State) -> View_Id {
-	return .Tags if state.refs_tab == .Tags else .Branches
+	switch state.refs_tab {
+	case .Local: return .Local
+	case .Remote: return .Remote
+	case .Tags: return .Tags
+	}
+	return .Local
 }
 
 // context_pane is the list pane the user is "in": the focused one, or the one
@@ -266,7 +271,7 @@ action_available :: proc(state: ^App_State, a: Action) -> bool {
 	case .Sub_Prev, .Sub_Next: return ctx == .Branches
 	case .Activate: return ctx == .Status || state.focus == .Branches
 	case .Focus_In: return state.focus != .Detail
-	case .Focus_Out: return state.focus == .Detail || state.focus == .Commits
+	case .Focus_Out: return state.focus == .Detail || state.focus == .Commits || state.maximized
 	}
 	return true
 }
@@ -364,7 +369,8 @@ app_tick :: proc(state: ^App_State) {
 	}
 	refs_id := ref_view_id(state)
 	started := false
-	for id in ([3]View_Id{.Status, refs_id, .Stashes}) { started = load_if_needed(state, id) || started }
+	// Local branches are loaded whichever tab is shown: checking out a remote branch needs to know whether the local one exists.
+	for id in ([4]View_Id{.Status, refs_id, .Stashes, .Local}) { started = load_if_needed(state, id) || started }
 	if started { return }
 
 	refs := &state.views[refs_id]
@@ -569,12 +575,16 @@ apply_action :: proc(state: ^App_State, action: Action) -> (quit: bool) {
 		step_pane(state, -1)
 	case .Zoom:
 		toggle_zoom(state)
+	case .Maximize:
+		state.maximized = !state.maximized
 	case .Focus_In:
 		focus_in(state)
 	case .Focus_Out:
 		focus_out(state)
-	case .Sub_Prev, .Sub_Next:
-		state.refs_tab = Ref_Tab((int(state.refs_tab) + 1) % len(Ref_Tab)) // two tabs: next and previous coincide
+	case .Sub_Prev:
+		state.refs_tab = Ref_Tab((int(state.refs_tab) + len(Ref_Tab) - 1) % len(Ref_Tab))
+	case .Sub_Next:
+		state.refs_tab = Ref_Tab((int(state.refs_tab) + 1) % len(Ref_Tab))
 	case .Up:
 		if !state.show_help { move(state, -1) }
 	case .Down:
@@ -637,13 +647,14 @@ focus_in :: proc(state: ^App_State) {
 	}
 }
 
-// focus_out undoes focus_in: diff -> its list, commits -> branches.
+// focus_out undoes focus_in: diff -> its list, commits -> branches; from a
+// maximized list it restores the normal layout.
 @(private = "file")
 focus_out :: proc(state: ^App_State) {
 	switch state.focus {
 	case .Detail: set_focus(state, state.detail_from)
 	case .Commits: set_focus(state, .Branches)
-	case .Status, .Branches, .Stash:
+	case .Status, .Branches, .Stash: state.maximized = false // nothing to go back to: leave maximize mode
 	}
 }
 
@@ -759,7 +770,8 @@ activate_selected :: proc(state: ^App_State) {
 	case:
 		local := local_name(r.name)
 		job := base
-		if local_branch_exists(refs, local) {
+		locals, _ := state.views[.Local].source.(git.Ref_List)
+		if local_branch_exists(locals, local) {
 			job.mode, job.path, job.key = .Switch, local, local
 			modal_confirm(state, " Switch branch ", fmt.tprintf("A local branch '%s' already exists.\n\nSwitch to it?", local), job)
 		} else {

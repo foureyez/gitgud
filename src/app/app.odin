@@ -1,6 +1,8 @@
 package app
 
+import "core:fmt"
 import "core:log"
+import "core:os"
 
 import "../git"
 import "../prof"
@@ -10,6 +12,7 @@ import "../tui"
 TRACE_FILE :: #config(PROFILE_FILE, "gitgud.spall")
 
 run :: proc() {
+	if handle_args() { return }
 
 	// Restore the terminal before printing a panic / failed assertion.
 	context.assertion_failure_proc = tui.assertion_failure_proc
@@ -29,8 +32,17 @@ run :: proc() {
 
 	git.init()
 
+	theme_apply(&THEMES[cfg.theme])
+
 	term := tui.init()
 	defer tui.destroy(&term)
+	switch cfg.colors {
+	case .Auto:
+	case .True_Color: tui.terminal_set_color_depth(&term, .True_Color)
+	case .Ansi256: tui.terminal_set_color_depth(&term, .Ansi256)
+	case .Ansi16: tui.terminal_set_color_depth(&term, .Ansi16)
+	}
+	tui.terminal_set_base(&term, theme_base(&THEMES[cfg.theme]))
 
 	app_state := app_init()
 	app_apply_config(&app_state, &cfg)
@@ -61,4 +73,29 @@ run :: proc() {
 		}
 		app_tick(&app_state) // start loads the new state calls for (coalesced per burst)
 	}
+}
+
+// handle_args implements the few command-line options; it returns true when
+// the program should exit instead of starting the UI.
+@(private = "file")
+handle_args :: proc() -> bool {
+	for arg in os.args[1:] {
+		switch arg {
+		case "--themes", "--list-themes":
+			print_themes()
+			return true
+		case "--version", "-V":
+			fmt.println("gitgud", version_label())
+			return true
+		case "--help", "-h":
+			fmt.println("gitgud", version_label(), "- a git TUI inspired by lazygit")
+			fmt.println()
+			fmt.println("usage: gitgud [--themes] [--version] [--help]")
+			fmt.println()
+			fmt.println("  --themes   list the colour themes (select one with `theme = <name>` in the config)")
+			fmt.println("  --version  print the version")
+			return true
+		}
+	}
+	return false
 }

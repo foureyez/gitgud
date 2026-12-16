@@ -5,15 +5,6 @@ import "core:testing"
 
 @(test)
 test_style :: proc(t: ^testing.T) {
-	testing.expect_value(t, color_ansi_fg(.Default), 39)
-	testing.expect_value(t, color_ansi_fg(.Black), 30)
-	testing.expect_value(t, color_ansi_fg(.White), 37)
-	testing.expect_value(t, color_ansi_fg(.Bright_Black), 90)
-	testing.expect_value(t, color_ansi_fg(.Bright_White), 97)
-	testing.expect_value(t, color_ansi_bg(.Default), 49)
-	testing.expect_value(t, color_ansi_bg(.Red), 41)
-	testing.expect_value(t, color_ansi_bg(.Bright_Black), 100)
-
 	base := Style{fg = .Red, bg = .Blue, mods = {.Bold}}
 	patched := style_patch(base, Style{fg = .Green, mods = {.Italic}})
 	testing.expect_value(t, patched, Style{fg = .Green, bg = .Blue, mods = {.Bold, .Italic}})
@@ -43,7 +34,7 @@ test_block :: proc(t: ^testing.T) {
 
 	// Focus recolours the border.
 	block_render(Block{border_style = .Plain, focused = true}, &b, b.area)
-	testing.expect_value(t, b.content[0].style.fg, Color.Cyan)
+	testing.expect_value(t, buffer_style(&b, b.content[0]).fg, Color(.Cyan))
 }
 
 @(test)
@@ -65,7 +56,7 @@ test_list :: proc(t: ^testing.T) {
 	testing.expect_value(t, ls.offset, 3)
 	testing.expect_value(t, row_text(&b, 0), "  item3   ")
 	testing.expect_value(t, row_text(&b, 2), "▶ item5   ")
-	testing.expect(t, .Reverse in b.content[2 * 10 + 9].style.mods) // highlight fills the row
+	testing.expect(t, .Reverse in buffer_style(&b, b.content[2 * 10 + 9]).mods) // highlight fills the row
 
 	// Scrolling back up.
 	ls.selected = 0
@@ -90,8 +81,8 @@ test_tabs :: proc(t: ^testing.T) {
 	ts := Tabs_State{}
 	tabs_render(tabs, &b, b.area, &ts)
 	testing.expect_value(t, row_text(&b, 0), " A │ B │ C    ")
-	testing.expect_value(t, b.content[1].style, tabs.selected_style)
-	testing.expect_value(t, b.content[5].style, tabs.style)
+	testing.expect_value(t, buffer_style(&b, b.content[1]), tabs.selected_style)
+	testing.expect_value(t, buffer_style(&b, b.content[5]), tabs.style)
 
 	// Clipped at the area edge.
 	small := buffer_new(Rect{0, 0, 5, 1})

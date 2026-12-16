@@ -88,7 +88,7 @@ test_text_edit_wrap_and_render :: proc(t: ^testing.T) {
 	testing.expect_value(t, row_text(&b, 0), "abcd")
 	testing.expect_value(t, row_text(&b, 1), "efgh")
 	// The cursor sits on the empty third line, drawn reversed.
-	testing.expect(t, .Reverse in b.content[8].style.mods)
+	testing.expect(t, .Reverse in buffer_style(&b, b.content[8]).mods)
 
 	// A narrow viewport scrolls to keep the cursor line visible.
 	small := buffer_new(Rect{0, 0, 4, 1})

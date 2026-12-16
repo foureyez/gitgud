@@ -5,7 +5,8 @@ import "core:strings"
 
 // Ref_Kind selects which family of refs to list.
 Ref_Kind :: enum {
-	Branches, // refs/heads first, then refs/remotes
+	Local, // refs/heads
+	Remote, // refs/remotes
 	Tag, // refs/tags
 }
 
@@ -36,15 +37,15 @@ ref_list_free :: proc(l: ^Ref_List, allocator := context.allocator) {
 
 REFS_FORMAT :: "--format=%(refname)%1f%(refname:short)%1f%(objectname)%1f%(HEAD)%1f%(upstream:short)%1f%(upstream:track)%1f%(creatordate:unix)%1f%(contents:subject)"
 
-// refs_load lists refs of one kind, newest first. Branches lists local
-// branches before remote ones (the last --sort has the highest priority:
-// refname:rstrip=-2 groups "refs/heads" ahead of "refs/remotes").
+// refs_load lists refs of one kind, newest first.
 refs_load :: proc(kind: Ref_Kind, dir := "", allocator := context.allocator) -> (l: Ref_List, err: string) {
-	args: []string
+	pattern: string
 	switch kind {
-	case .Branches: args = {"for-each-ref", "--sort=-creatordate", "--sort=refname:rstrip=-2", REFS_FORMAT, "refs/heads", "refs/remotes"}
-	case .Tag: args = {"for-each-ref", "--sort=-creatordate", REFS_FORMAT, "refs/tags"}
+	case .Local: pattern = "refs/heads"
+	case .Remote: pattern = "refs/remotes"
+	case .Tag: pattern = "refs/tags"
 	}
+	args := []string{"for-each-ref", "--sort=-creatordate", REFS_FORMAT, pattern}
 	res := run(args, dir, allocator)
 	defer delete(res.stderr, allocator)
 	if !res.ok {

@@ -10,16 +10,18 @@ import "core:time"
 import "../git"
 import "../tui"
 
-// Ref_Tab is the tab inside the Branches pane (local + remote branches, or tags).
+// Ref_Tab is the tab shown in the Branches pane, as in lazygit.
 Ref_Tab :: enum {
-	Branches, // local branches, then remote branches
+	Local,
+	Remote,
 	Tags,
 }
 
 // View_Id names one data view. Each owns a list, its selection and a detail.
 View_Id :: enum {
 	Status,
-	Branches,
+	Local, // local branches
+	Remote,
 	Tags,
 	Commits, // commits reachable from the ref selected in Branches / Tags
 	Stashes,
@@ -27,7 +29,8 @@ View_Id :: enum {
 
 LIST_TITLES := [View_Id]string {
 	.Status   = " Changes ",
-	.Branches = " Refs ",
+	.Local    = " Refs ",
+	.Remote   = " Refs ",
 	.Tags     = " Refs ",
 	.Commits  = " Commits ",
 	.Stashes  = " Stashes ",
@@ -35,7 +38,8 @@ LIST_TITLES := [View_Id]string {
 
 DETAIL_TITLES := [View_Id]string {
 	.Status   = " Diff ",
-	.Branches = " Commit ",
+	.Local    = " Commit ",
+	.Remote   = " Commit ",
 	.Tags     = " Commit ",
 	.Commits  = " Commit ",
 	.Stashes  = " Stash ",
@@ -43,7 +47,8 @@ DETAIL_TITLES := [View_Id]string {
 
 EMPTY_TEXT := [View_Id]string {
 	.Status   = "Working tree clean",
-	.Branches = "No branches",
+	.Local    = "No local branches",
+	.Remote   = "No remote branches",
 	.Tags     = "No tags",
 	.Commits  = "No commits",
 	.Stashes  = "No stashes",
@@ -257,7 +262,7 @@ build_rows :: proc(v: ^View) {
 		v.items = make([]tui.List_Item, len(s.commits))
 		for c, i in s.commits {
 			text := fmt.aprintf("%s %-4s %s", git.commit_short(c), age_string(now - c.time), c.subject, allocator = alloc)
-			v.items[i] = {text = text, style = STYLE_COMMIT_ROW if c.refs != "" else tui.STYLE_DEFAULT}
+			v.items[i] = {text = text, style = S.commit_row if c.refs != "" else tui.STYLE_DEFAULT}
 		}
 	case git.Stash_List:
 		v.items = make([]tui.List_Item, len(s.stashes))
@@ -270,64 +275,33 @@ build_rows :: proc(v: ^View) {
 	}
 }
 
-// build_ref_rows lays out local branches under a separator rule, then remote
-// branches under a "Remote Branches" label and rule (none of them selectable). Tags have
-// neither prefix and stay a plain list.
+// build_ref_rows lists branches or tags: local branches get a marker column
+// ("* " for the checked-out one) and their upstream state, remote branches are
+// shown in their own colour, tags are plain names.
 @(private = "file")
 build_ref_rows :: proc(v: ^View, s: git.Ref_List, alloc: runtime.Allocator) {
-	is_local :: proc(r: git.Ref) -> bool { return strings.has_prefix(r.full, "refs/heads/") }
-	locals, remotes := 0, 0
-	for r in s.refs {
-		if is_local(r) { locals += 1 } else if git.ref_is_remote(r) { remotes += 1 }
-	}
-
-	items := make([dynamic]tui.List_Item, 0, len(s.refs) + 4)
-	src := make([dynamic]int, 0, len(s.refs) + 4)
-	rule :: proc(items: ^[dynamic]tui.List_Item, src: ^[dynamic]int) {
-		append(items, tui.List_Item{"", STYLE_STATUS, .Rule})
-		append(src, -1)
-	}
-	label :: proc(items: ^[dynamic]tui.List_Item, src: ^[dynamic]int, title: string) {
-		append(items, tui.List_Item{title, STYLE_SECTION, .Header})
-		append(src, -1)
-	}
-
-	if locals > 0 {
-		rule(&items, &src) // local branches need no label: they are what the pane is about
-
-		for r, i in s.refs {
-			if !is_local(r) { continue }
+	v.items = make([]tui.List_Item, len(s.refs))
+	for r, i in s.refs {
+		switch {
+		case git.ref_is_remote(r):
+			v.items[i] = {text = r.name, style = S.remote}
+		case strings.has_prefix(r.full, "refs/heads/"):
 			text := fmt.aprintf("%s%s %s", "* " if r.current else "  ", r.name, r.track, allocator = alloc)
-			append(&items, tui.List_Item{text, STYLE_BRANCH_CURRENT if r.current else tui.STYLE_DEFAULT, .Normal})
-			append(&src, i)
+			v.items[i] = {text = text, style = S.branch_current if r.current else tui.STYLE_DEFAULT}
+		case:
+			v.items[i] = {text = r.name, style = tui.STYLE_DEFAULT}
 		}
 	}
-	if remotes > 0 {
-		label(&items, &src, "Remote Branches")
-		rule(&items, &src)
-		for r, i in s.refs {
-			if !git.ref_is_remote(r) { continue }
-			append(&items, tui.List_Item{r.name, STYLE_REMOTE, .Normal})
-			append(&src, i)
-		}
-	}
-	for r, i in s.refs { // anything else (tags)
-		if is_local(r) || git.ref_is_remote(r) { continue }
-		append(&items, tui.List_Item{r.name, tui.STYLE_DEFAULT, .Normal})
-		append(&src, i)
-	}
-	v.items = items[:]
-	v.src = src[:]
 }
 
 @(private = "file")
 status_style :: proc(e: git.Entry) -> tui.Style {
 	switch {
-	case e.kind == .Unmerged: return STYLE_CONFLICT
-	case e.kind == .Untracked: return STYLE_UNTRACKED
-	case git.entry_is_unstaged(e): return STYLE_CHANGED
+	case e.kind == .Unmerged: return S.conflict
+	case e.kind == .Untracked: return S.untracked
+	case git.entry_is_unstaged(e): return S.changed
 	}
-	return STYLE_STAGED
+	return S.staged
 }
 
 // age_string formats an age in seconds compactly: "now", "5m", "3h", "2d", "4w", "8mo", "2y".
@@ -431,7 +405,7 @@ build_status_tree :: proc(v: ^View, s: git.Status, alloc: runtime.Allocator) {
 					fi.count,
 					allocator = alloc,
 				)
-				append(&items, tui.List_Item{text = text, style = STYLE_CHANGED if fi.unstaged else STYLE_STAGED})
+				append(&items, tui.List_Item{text = text, style = S.changed if fi.unstaged else S.staged})
 				append(&src, -1)
 				append(&folders, dir)
 			}

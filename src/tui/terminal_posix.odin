@@ -3,6 +3,8 @@
 package tui
 
 import "core:c"
+import "core:os"
+import "core:strings"
 import "core:sys/posix"
 
 when ODIN_OS == .Darwin {
@@ -114,4 +116,13 @@ _read_input :: proc(buf: []byte, timeout_ms: int) -> int {
 		return max(int(posix.read(posix.STDIN_FILENO, raw_data(buf), len(buf))), 0)
 	}
 	return 0
+}
+
+_color_depth_detect :: proc() -> Color_Depth {
+	colorterm := os.get_env("COLORTERM", context.temp_allocator)
+	if colorterm == "truecolor" || colorterm == "24bit" { return .True_Color }
+	term := os.get_env("TERM", context.temp_allocator)
+	if strings.has_suffix(term, "-direct") { return .True_Color }
+	if strings.has_suffix(term, "256color") { return .Ansi256 }
+	return .Ansi16
 }

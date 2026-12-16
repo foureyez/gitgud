@@ -22,16 +22,16 @@ colorize_diff :: proc(text: string, allocator := context.allocator) -> []tui.Spa
 @(private = "file")
 diff_line_style :: proc(line: string) -> tui.Style {
 	switch {
-	case strings.has_prefix(line, "+++"), strings.has_prefix(line, "---"): return STYLE_DIFF_HDR
+	case strings.has_prefix(line, "+++"), strings.has_prefix(line, "---"): return S.diff_hdr
 	case strings.has_prefix(line, "diff "), strings.has_prefix(line, "index "), strings.has_prefix(line, "new file"),
 	     strings.has_prefix(line, "deleted file"), strings.has_prefix(line, "similarity "),
 	     strings.has_prefix(line, "rename "), strings.has_prefix(line, "old mode"), strings.has_prefix(line, "new mode"):
-		return STYLE_DIFF_META
-	case strings.has_prefix(line, "@@"): return STYLE_DIFF_HUNK
-	case strings.has_prefix(line, "commit "): return STYLE_COMMIT
-	case strings.has_prefix(line, "Author:"), strings.has_prefix(line, "Date:"): return STYLE_DIFF_META
-	case strings.has_prefix(line, "+"): return STYLE_DIFF_ADD
-	case strings.has_prefix(line, "-"): return STYLE_DIFF_REM
+		return S.diff_meta
+	case strings.has_prefix(line, "@@"): return S.diff_hunk
+	case strings.has_prefix(line, "commit "): return S.commit
+	case strings.has_prefix(line, "Author:"), strings.has_prefix(line, "Date:"): return S.diff_meta
+	case strings.has_prefix(line, "+"): return S.diff_add
+	case strings.has_prefix(line, "-"): return S.diff_rem
 	}
 	return tui.STYLE_DEFAULT
 }

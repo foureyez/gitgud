@@ -108,3 +108,8 @@ bash build.sh bench                                      # perf regression check
   ssh `BatchMode`). Commit hooks that read the terminal will hang the commit.
 - Whether a key does anything is decided in one place, `action_available`; add new context rules
   there (the hint bar uses it too) instead of guarding inside handlers only.
+- Colours: never hard-code `.Cyan` / RGB values in app code. Use the roles in `S` (`app/theme.odin`); a new
+  role means a new field in `Theme` and `Styles` plus an entry in every theme. Widgets in `src/tui` take their
+  colours as parameters or use nil (the base style fills them in).
+- Adding a theme: append to `THEMES` in `app/theme.odin` with the *published* hex values (check the official
+  palette; do not rely on memory) and run `odin test src/app`; the palette test catches typos and unreadable colours.

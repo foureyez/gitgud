@@ -6,29 +6,6 @@ import "core:strings"
 import "../prof"
 import "../tui"
 
-// ── Colour palette ──────────────────────────────────────────────────────────
-
-STYLE_HEADER  :: tui.Style{fg = .Bright_White, mods = {.Bold}}
-STYLE_BORDER  :: tui.Style{fg = .Bright_Black}
-STYLE_TITLE   :: tui.Style{fg = .Cyan, mods = {.Bold}}
-STYLE_STATUS  :: tui.Style{fg = .Bright_Black}
-STYLE_KEY     :: tui.Style{fg = .Yellow, mods = {.Bold}}
-STYLE_SECTION :: tui.Style{fg = .Blue, mods = {.Bold}}
-STYLE_STAGED  :: tui.Style{fg = .Green}
-STYLE_CHANGED :: tui.Style{fg = .Yellow}
-
-STYLE_DIFF_ADD  :: tui.Style{fg = .Green}
-STYLE_DIFF_REM  :: tui.Style{fg = .Red}
-STYLE_DIFF_HDR  :: tui.Style{fg = .Cyan, mods = {.Bold}}
-STYLE_DIFF_META :: tui.Style{fg = .Bright_Black}
-STYLE_DIFF_HUNK :: tui.Style{fg = .Cyan}
-STYLE_COMMIT    :: tui.Style{fg = .Yellow, mods = {.Bold}}
-STYLE_COMMIT_ROW :: tui.Style{fg = .Cyan}
-STYLE_UNTRACKED :: tui.Style{fg = .Red}
-STYLE_BRANCH_CURRENT :: tui.Style{fg = .Green, mods = {.Bold}}
-STYLE_REMOTE    :: tui.Style{fg = .Magenta}
-STYLE_CONFLICT  :: tui.Style{fg = .Red, mods = {.Bold}}
-
 // ── Rendering ────────────────────────────────────────────────────────────────
 
 // Frame is the computed geometry of one frame: every rect, block and derived
@@ -44,7 +21,7 @@ Frame :: struct {
 	blocks:        [Panel]tui.Block,
 	outer_block:   tui.Block,
 
-	ref_tab_rects: [Ref_Tab]tui.Rect, // the clickable "Branches · Tags" labels in the Branches title
+	ref_tab_rects: [Ref_Tab]tui.Rect, // the clickable "Local · Remote · Tags" labels in the Branches title
 
 	diff_height:   int, // visible rows of the detail pane
 	sb_state:      tui.Scrollbar_State,
@@ -62,10 +39,11 @@ render :: proc(state: ^App_State, buf: ^tui.Buffer) {
 pane_block :: proc(title: string, focused: bool) -> tui.Block {
 	return tui.Block {
 		title          = title,
-		title_style    = STYLE_TITLE,
+		title_style    = S.title,
 		border_style   = .Plain,
-		border_color   = STYLE_BORDER,
+		border_color   = S.border,
 		focused        = focused,
+		focus_color    = S.accent,
 		focused_border = .Thick,
 	}
 }
@@ -79,9 +57,9 @@ compute_frame :: proc(state: ^App_State, area: tui.Rect) {
 	// ── Outer frame (title + border)
 	f.outer_block = tui.Block {
 		title        = state.title if state.title != "" else " gitgud ",
-		title_style  = STYLE_TITLE,
+		title_style  = S.title,
 		border_style = .Rounded,
-		border_color = STYLE_BORDER,
+		border_color = S.border,
 	}
 	inner := tui.block_inner(f.outer_block, area)
 
@@ -95,7 +73,8 @@ compute_frame :: proc(state: ^App_State, area: tui.Rect) {
 	f.status_rect = v_rects[1]
 
 	// ── Content: four stacked lists on the left, the diff on the right. The
-	// focused list is taller than the others (an accordion, as in lazygit).
+	// lists keep fixed heights (only Stash grows, when it is focused); `.` lets
+	// the focused list take the whole column instead.
 	if state.zoom {
 		f.rects[.Detail] = content
 	} else {
@@ -105,9 +84,13 @@ compute_frame :: proc(state: ^App_State, area: tui.Rect) {
 			context.temp_allocator,
 		)
 		f.rects[.Detail] = h_rects[1]
-		rows := tui.layout_split(tui.layout_vertical(pane_constraints(state, int(h_rects[0].height))), h_rects[0], context.temp_allocator)
-		for p in Panel {
-			if p != .Detail { f.rects[p] = rows[int(p)] }
+		if state.maximized {
+			f.rects[context_pane(state)] = h_rects[0]
+		} else {
+			rows := tui.layout_split(tui.layout_vertical(pane_constraints(state, int(h_rects[0].height))), h_rects[0], context.temp_allocator)
+			for p in Panel {
+				if p != .Detail { f.rects[p] = rows[int(p)] }
+			}
 		}
 	}
 
@@ -116,7 +99,7 @@ compute_frame :: proc(state: ^App_State, area: tui.Rect) {
 	f.blocks[.Status] = pane_block(pane_title(state, .Status, ""), state.focus == .Status)
 	f.blocks[.Branches] = pane_block("", state.focus == .Branches) // the title is drawn by paint_refs_title
 	f.blocks[.Commits] = pane_block(pane_title(state, .Commits, commits_suffix(state)), state.focus == .Commits)
-	f.blocks[.Stash] = pane_block(pane_title(state, .Stash, ""), state.focus == .Stash)
+	f.blocks[.Stash] = pane_block(pane_title(state, .Stash, stash_suffix(state)), state.focus == .Stash)
 	f.blocks[.Detail] = pane_block(DETAIL_TITLES[did], state.focus == .Detail)
 	for p in Panel { f.inners[p] = tui.block_inner(f.blocks[p], f.rects[p]) }
 	f.diff_height = int(f.inners[.Detail].height)
@@ -132,19 +115,20 @@ compute_frame :: proc(state: ^App_State, area: tui.Rect) {
 	}
 }
 
-// pane_constraints splits the left column's height between the four lists:
-// the pane in focus takes what the others leave, and the others get
-// `height / (weight + 3)` rows (at least 4: a border pair and two rows).
+// STASH_COLLAPSED is the height of the Stash pane when it is not focused: a
+// border pair around a single row (the selected stash).
+STASH_COLLAPSED :: 3
+
+// pane_constraints splits the left column's height between the four lists.
+// Status, Branches and Commits share what is left equally and never change
+// with focus; Stash is one line, and grows to a third of the column (never
+// squeezing the others below 4 rows) while it is focused.
 pane_constraints :: proc(state: ^App_State, height: int) -> []tui.Constraint {
 	cs := make([]tui.Constraint, 4, context.temp_allocator)
-	if height < 14 { // too short for an accordion: share equally
-		for &c in cs { c = tui.Fill(1) }
-		return cs
-	}
-	small := max(height / (clamp(state.focus_weight, 1, 10) + 3), 4)
-	if height - 3 * small < 6 { small = max((height - 6) / 3, 3) }
-	focused := context_pane(state)
-	for &c, i in cs { c = tui.Fill(1) if Panel(i) == focused else tui.Length(u16(small)) }
+	for &c in cs { c = tui.Fill(1) }
+	stash := STASH_COLLAPSED
+	if context_pane(state) == .Stash { stash = clamp(height / 3, 6, max(height - 3 * 4, STASH_COLLAPSED)) }
+	cs[int(Panel.Stash)] = tui.Length(u16(stash))
 	return cs
 }
 
@@ -163,6 +147,14 @@ pane_key :: proc(state: ^App_State, p: Panel) -> string {
 	return key_display(keys[0]) if len(keys) > 0 else ""
 }
 
+// stash_suffix shows how many stashes there are, since a collapsed Stash pane
+// only has room for one of them: " · 3".
+@(private = "file")
+stash_suffix :: proc(state: ^App_State) -> string {
+	n := len(state.views[.Stashes].items)
+	return fmt.tprintf(" · %d", n) if n > 0 else ""
+}
+
 // commits_suffix names the ref whose log the Commits pane shows: " · main".
 @(private = "file")
 commits_suffix :: proc(state: ^App_State) -> string {
@@ -173,15 +165,17 @@ commits_suffix :: proc(state: ^App_State) -> string {
 	return ""
 }
 
-// layout_refs_title positions the "Branches · Tags" labels drawn into the top
-// border of the Branches pane (and stores their rects for mouse clicks).
+// layout_refs_title positions the "Local · Remote · Tags" labels drawn into the
+// top border of the Branches pane (and stores their rects for mouse clicks).
+// A pane too narrow for all three shows only the active tab, which cannot be clicked.
 @(private = "file")
 layout_refs_title :: proc(state: ^App_State) {
 	f := &state.frame
 	rect := f.rects[.Branches]
-	if rect.width < 24 || rect.height < 2 { return }
-	x := rect.x + 2
-	if key := pane_key(state, .Branches); key != "" { x += u16(tui.string_width(key)) + 2 } else { x += 1 }
+	if rect.height < 2 { return }
+	if !refs_title_fits(state, rect) { return }
+	x := rect.x + 3
+	if key := pane_key(state, .Branches); key != "" { x += u16(tui.string_width(key)) + 1 }
 	for t in Ref_Tab {
 		w := u16(tui.string_width(REF_TAB_NAMES[t]))
 		f.ref_tab_rects[t] = tui.Rect{x, rect.y, w, 1}
@@ -189,31 +183,47 @@ layout_refs_title :: proc(state: ^App_State) {
 	}
 }
 
+// refs_title_fits says whether " 2 Local · Remote · Tags " fits the pane's top border.
 @(private = "file")
-REF_TAB_NAMES := [Ref_Tab]string {
-	.Branches = "Branches",
-	.Tags     = "Tags",
+refs_title_fits :: proc(state: ^App_State, rect: tui.Rect) -> bool {
+	need := 2 + 2 + 1 + 2 // corners, offset, trailing space, a little margin
+	if key := pane_key(state, .Branches); key != "" { need += tui.string_width(key) + 1 }
+	for t in Ref_Tab { need += tui.string_width(REF_TAB_NAMES[t]) }
+	need += 3 * (len(Ref_Tab) - 1)
+	return int(rect.width) >= need
 }
 
-// paint_refs_title writes " 2 Branches · Tags " into the Branches border, the
-// active tab highlighted: tabs live in the title, so they cost no row.
+@(private = "file")
+REF_TAB_NAMES := [Ref_Tab]string {
+	.Local  = "Local",
+	.Remote = "Remote",
+	.Tags   = "Tags",
+}
+
+// paint_refs_title writes " 2 Local · Remote · Tags " into the Branches border,
+// the active tab highlighted (like lazygit): tabs live in the title, so they cost no row.
 @(private = "file")
 paint_refs_title :: proc(state: ^App_State, buf: ^tui.Buffer) {
 	f := &state.frame
 	rect := f.rects[.Branches]
-	if rect.width < 24 || rect.height < 2 { return }
+	if rect.width < 12 || rect.height < 2 { return }
 	// Same position as a Block title: a space after the corner, then " title ".
-	x := tui.buffer_set_string(buf, rect.x + 1, rect.y, "  ", STYLE_BORDER)
+	x := tui.buffer_set_string(buf, rect.x + 1, rect.y, "  ", S.border)
 	if key := pane_key(state, .Branches); key != "" {
-		x = tui.buffer_set_string(buf, x, rect.y, key, STYLE_TITLE)
-		x = tui.buffer_set_string(buf, x, rect.y, " ", STYLE_BORDER)
+		x = tui.buffer_set_string(buf, x, rect.y, key, S.title)
+		x = tui.buffer_set_string(buf, x, rect.y, " ", S.border)
+	}
+	if !refs_title_fits(state, rect) { // too narrow for every tab: show the active one
+		x = tui.buffer_set_string(buf, x, rect.y, REF_TAB_NAMES[state.refs_tab], S.title)
+		tui.buffer_set_string(buf, x, rect.y, " ", S.border)
+		return
 	}
 	for t in Ref_Tab {
-		style := STYLE_TITLE if t == state.refs_tab else STYLE_STATUS
+		style := S.title if t == state.refs_tab else S.status
 		x = tui.buffer_set_string(buf, x, rect.y, REF_TAB_NAMES[t], style)
-		if t != max(Ref_Tab) { x = tui.buffer_set_string(buf, x, rect.y, " · ", STYLE_STATUS) }
+		if t != max(Ref_Tab) { x = tui.buffer_set_string(buf, x, rect.y, " · ", S.status) }
 	}
-	tui.buffer_set_string(buf, x, rect.y, " ", STYLE_BORDER)
+	tui.buffer_set_string(buf, x, rect.y, " ", S.border)
 }
 
 // render_frame paints the frame back-to-front. Panes draw disjoint rects, so
@@ -240,11 +250,13 @@ render_frame :: proc(state: ^App_State, buf: ^tui.Buffer) {
 paint_list :: proc(state: ^App_State, buf: ^tui.Buffer, id: View_Id, block: tui.Block, rect, inner: tui.Rect) {
 	v := &state.views[id]
 	tui.block_render(block, buf, rect)
-	tui.list_render(tui.list_new(v.items), buf, inner, &v.list_state)
+	list := tui.list_new(v.items)
+	list.highlight_style = S.selection
+	tui.list_render(list, buf, inner, &v.list_state)
 
 	if len(v.items) == 0 && !tui.rect_is_empty(inner) {
 		msg := EMPTY_TEXT[id] if v.loaded else "Loading…"
-		tui.buffer_set_string_truncated(buf, inner.x + 1, inner.y, msg, STYLE_STATUS, max(inner.width, 1) - 1)
+		tui.buffer_set_string_truncated(buf, inner.x + 1, inner.y, msg, S.status, max(inner.width, 1) - 1)
 	}
 }
 
@@ -258,24 +270,27 @@ paint_detail :: proc(state: ^App_State, buf: ^tui.Buffer) {
 		f.rects[.Detail],
 	)
 	// The thumb overlays the paragraph's right border column: after it.
-	tui.scrollbar_render(tui.scrollbar_default(), f.sb_state, buf, f.rects[.Detail])
+	scrollbar := tui.scrollbar_default()
+	scrollbar.thumb_style = tui.style_fg(tui.STYLE_DEFAULT, S.accent)
+	scrollbar.track_style = S.border
+	tui.scrollbar_render(scrollbar, f.sb_state, buf, f.rects[.Detail])
 }
 
 @(private = "file")
 paint_status_bar :: proc(state: ^App_State, area: tui.Rect, buf: ^tui.Buffer) {
 	if tui.rect_is_empty(area) { return }
-	tui.buffer_fill(buf, area, ' ', STYLE_STATUS)
+	tui.buffer_fill(buf, area, ' ', S.status)
 
 	table := hint_bindings(state)
 	hints_area := tui.Rect{area.x + 1, area.y, area.width - 1 if area.width > 0 else 0, 1}
-	tui.hints_render(table, buf, hints_area, STYLE_KEY, STYLE_STATUS)
+	tui.hints_render(table, buf, hints_area, S.key, S.status)
 
 	// Right side: what the app is busy with (or else the last result), then the version.
 	version := fmt.tprintf(" %s ", version_label())
 	version_w := tui.string_width(version)
-	msg, msg_style := "", STYLE_STATUS
+	msg, msg_style := "", S.status
 	if label := activity_label(state); label != "" {
-		msg, msg_style = fmt.tprintf(" %s ", label), tui.style_bold(tui.style_fg(STYLE_STATUS, .Cyan))
+		msg, msg_style = fmt.tprintf(" %s ", label), S.activity
 	} else if state.status != "" {
 		msg = fmt.tprintf(" %s ", state.status)
 	}
@@ -286,9 +301,9 @@ paint_status_bar :: proc(state: ^App_State, area: tui.Rect, buf: ^tui.Buffer) {
 	right_w := version_w + msg_w
 	if right_w >= int(area.width) { return }
 	right_x := area.x + area.width - u16(right_w)
-	tui.buffer_fill(buf, tui.Rect{right_x, area.y, u16(right_w), 1}, ' ', STYLE_STATUS)
+	tui.buffer_fill(buf, tui.Rect{right_x, area.y, u16(right_w), 1}, ' ', S.status)
 	if msg_w > 0 { tui.buffer_set_string_truncated(buf, right_x, area.y, msg, msg_style, u16(msg_w)) }
-	tui.buffer_set_string(buf, right_x + u16(msg_w), area.y, version, STYLE_STATUS)
+	tui.buffer_set_string(buf, right_x + u16(msg_w), area.y, version, S.status)
 }
 
 // activity_label describes the most important running background job, with
@@ -331,7 +346,8 @@ activity_priority :: proc(k: Task_Kind) -> int {
 @(private = "file")
 LIST_NOUNS := [View_Id]string {
 	.Status   = "changes",
-	.Branches = "branches",
+	.Local    = "local branches",
+	.Remote   = "remote branches",
 	.Tags     = "tags",
 	.Commits  = "commits",
 	.Stashes  = "stashes",
@@ -340,7 +356,8 @@ LIST_NOUNS := [View_Id]string {
 @(private = "file")
 DETAIL_NOUNS := [View_Id]string {
 	.Status   = "diff",
-	.Branches = "commit",
+	.Local    = "commit",
+	.Remote   = "commit",
 	.Tags     = "commit",
 	.Commits  = "commit",
 	.Stashes  = "stash",
@@ -356,10 +373,11 @@ paint_help_popup :: proc(state: ^App_State, buf: ^tui.Buffer, area: tui.Rect) {
 	tui.buffer_clear(buf, popup)
 	block := tui.Block {
 		title        = " Keybindings ",
-		title_style  = STYLE_TITLE,
+		title_style  = S.title,
 		border_style = .Rounded,
-		border_color = STYLE_BORDER,
+		border_color = S.border,
 		focused      = true,
+		focus_color  = S.accent,
 	}
 	tui.block_render(block, buf, popup)
 	inner := tui.block_inner(block, popup)
@@ -371,12 +389,12 @@ paint_help_popup :: proc(state: ^App_State, buf: ^tui.Buffer, area: tui.Rect) {
 	for i in 0 ..< min(visible, len(rows) - state.help_scroll) {
 		row := rows[state.help_scroll + i]
 		y := inner.y + u16(i)
-		tui.buffer_set_string(buf, inner.x + 1, y, row[0], STYLE_KEY, inner.width)
+		tui.buffer_set_string(buf, inner.x + 1, y, row[0], S.key, inner.width)
 		tui.buffer_set_string(buf, inner.x + 1 + u16(label_w) + 2, y, row[1], tui.STYLE_DEFAULT, inner.width)
 	}
 	footer := "Esc close  ·  keys are set in the config file"
 	if len(rows) > visible { footer = fmt.tprintf("↑/↓ scroll (%d-%d of %d)  ·  Esc close", state.help_scroll + 1, min(state.help_scroll + visible, len(rows)), len(rows)) }
-	tui.buffer_set_string_truncated(buf, inner.x + 1, tui.rect_bottom(inner) - 1, footer, STYLE_STATUS, inner.width - 1)
+	tui.buffer_set_string_truncated(buf, inner.x + 1, tui.rect_bottom(inner) - 1, footer, S.status, inner.width - 1)
 }
 
 // paint_modal draws the centred confirmation / message dialog.
@@ -396,10 +414,11 @@ paint_modal :: proc(state: ^App_State, buf: ^tui.Buffer, area: tui.Rect) {
 	tui.buffer_clear(buf, popup)
 	block := tui.Block {
 		title          = m.title,
-		title_style    = STYLE_TITLE,
+		title_style    = S.title,
 		border_style   = .Rounded,
-		border_color   = STYLE_BORDER,
+		border_color   = S.border,
 		focused        = true,
+		focus_color    = S.accent,
 	}
 	tui.block_render(block, buf, popup)
 	inner := tui.block_inner(block, popup)
@@ -407,7 +426,7 @@ paint_modal :: proc(state: ^App_State, buf: ^tui.Buffer, area: tui.Rect) {
 	body := tui.Rect{inner.x + 1, inner.y, max(inner.width, 2) - 2, inner.height - 1}
 	tui.paragraph_render(tui.Paragraph{lines = lines.lines}, buf, body)
 	hint := "y/Enter yes   n/Esc no" if m.kind == .Confirm else "Enter ok"
-	tui.buffer_set_string(buf, inner.x + 1, tui.rect_bottom(inner) - 1, hint, STYLE_KEY, inner.width)
+	tui.buffer_set_string(buf, inner.x + 1, tui.rect_bottom(inner) - 1, hint, S.key, inner.width)
 }
 
 // COMMIT_HINTS are shown in the status bar while the commit form is open.
@@ -431,6 +450,7 @@ hint_bindings :: proc(state: ^App_State) -> []Binding {
 		h := h_
 		if !action_available(state, h.action) { continue }
 		if h.action == .Activate { h.desc = "stage" if context_pane(state) == .Status else "checkout" }
+		if h.action == .Maximize && state.maximized { h.desc = "restore" }
 		append(&out, h)
 	}
 	return out[:]
@@ -471,14 +491,14 @@ paint_commit_form :: proc(state: ^App_State, buf: ^tui.Buffer, area: tui.Rect) {
 
 	err_lines: tui.Paragraph_Lines
 	if form.error != "" {
-		err_lines = tui.paragraph_index({tui.Span{word_wrap(form.error, inner_w), STYLE_UNTRACKED}}, inner_w, context.temp_allocator)
+		err_lines = tui.paragraph_index({tui.Span{word_wrap(form.error, inner_w), S.untracked}}, inner_w, context.temp_allocator)
 	}
 	err_h := min(len(err_lines.lines), 4)
 	height := min(u16(2 + 3 + 7 + err_h + 1), max(area.height, 3) - 2)
 	popup := tui.rect_centered(area, width, height)
 	tui.buffer_clear(buf, popup)
 
-	outer := tui.Block{title = state.modal.title, title_style = STYLE_TITLE, border_style = .Rounded, border_color = STYLE_BORDER, focused = true}
+	outer := tui.Block{title = state.modal.title, title_style = S.title, border_style = .Rounded, border_color = S.border, focused = true, focus_color = S.accent}
 	tui.block_render(outer, buf, popup)
 	inner := tui.block_inner(outer, popup)
 	if inner.height < 5 { return }
@@ -493,7 +513,7 @@ paint_commit_form :: proc(state: ^App_State, buf: ^tui.Buffer, area: tui.Rect) {
 
 	subject_block := commit_field_block(" Subject ", form.field == .Subject && !form.busy)
 	subject_block.subtitle = fmt.tprintf(" %d ", len(form.subject.text))
-	subject_block.subtitle_style = STYLE_STATUS
+	subject_block.subtitle_style = S.status
 	body_block := commit_field_block(" Description ", form.field == .Body && !form.busy)
 	tui.block_render(subject_block, buf, subject_rect)
 	tui.block_render(body_block, buf, body_rect)
@@ -502,17 +522,18 @@ paint_commit_form :: proc(state: ^App_State, buf: ^tui.Buffer, area: tui.Rect) {
 
 	if err_h > 0 { tui.paragraph_render(tui.Paragraph{lines = err_lines.lines}, buf, err_rect) }
 	hint := "Committing…" if form.busy else "Enter commit  Alt+Enter newline  Tab switch  Esc cancel"
-	tui.buffer_set_string_truncated(buf, inner.x + 1, hint_y, hint, STYLE_KEY, inner.width - 1)
+	tui.buffer_set_string_truncated(buf, inner.x + 1, hint_y, hint, S.key, inner.width - 1)
 }
 
 @(private = "file")
 commit_field_block :: proc(title: string, focused: bool) -> tui.Block {
 	return tui.Block {
 		title          = title,
-		title_style    = STYLE_TITLE,
+		title_style    = S.title,
 		border_style   = .Plain,
-		border_color   = STYLE_BORDER,
+		border_color   = S.border,
 		focused        = focused,
+		focus_color    = S.accent,
 		focused_border = .Thick,
 	}
 }

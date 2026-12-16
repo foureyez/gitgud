@@ -28,15 +28,16 @@ log_max_size = 1048576
 status_view = tree
 
 # Layout. left_width: width of the left column (the four lists) in percent of the
-# screen. focus_weight: how much taller the focused list is than the others
-# (1 = all equal, 3 = three times as tall; the other lists never shrink below a few rows).
+# screen. Status, Branches and Commits keep a fixed share of its height; Stash is a
+# single line until it is focused.
 left_width = 38
-focus_weight = 3
 
 # How the pull key integrates remote changes.
 # ff-only: fast-forward or fail (never creates merges)   merge   rebase
 pull_strategy = ff-only
+`
 
+DEFAULT_CONFIG_KEYS_HEAD :: `
 # Keyboard shortcuts: key.<action> = key, key, ...
 # A key is a character (j, G, ?) or a name: space enter esc tab backtab backspace
 # delete insert up down left right pgup pgdn home end f1..f12 comma plus.
@@ -45,13 +46,22 @@ pull_strategy = ff-only
 # over another action's default; the text dialogs keep fixed keys.
 `
 
+// Color_Mode is the `colors` setting: detect the terminal's colour depth, or force one.
+Color_Mode :: enum {
+	Auto,
+	True_Color,
+	Ansi256,
+	Ansi16,
+}
+
 Config :: struct {
 	log_level:     log.Level,
 	log_enabled:   bool,
 	log_max_size:  i64,
 	status_tree:   bool, // Status pane as a folder tree (false: flat list)
 	left_width:    int, // percent of the screen taken by the left column
-	focus_weight:  int, // height of the focused left pane relative to the others
+	theme:         int, // index into THEMES
+	colors:        Color_Mode,
 	pull_strategy: git.Pull_Strategy,
 	keys:          [Action]string, // key.<action> overrides (owned)
 	key_set:       [Action]bool,
@@ -70,6 +80,26 @@ config_destroy :: proc(cfg: ^Config) {
 default_config_text :: proc() -> string {
 	sb := strings.builder_make(context.temp_allocator)
 	strings.write_string(&sb, DEFAULT_CONFIG_HEAD)
+	strings.write_string(&sb, "\n# Colour theme (run `gitgud --themes` to preview them). One of:\n#")
+	col := 1
+	for t, i in THEMES {
+		name_len := len(t.name) + 2
+		if col + name_len > 88 {
+			strings.write_string(&sb, "\n#")
+			col = 1
+		}
+		fmt.sbprintf(&sb, " %s%s", t.name, "," if i < len(THEMES) - 1 else "")
+		col += name_len
+	}
+	strings.write_string(
+		&sb,
+		"\n# \"default\" uses your terminal's own colours; the others paint their own background.\n" +
+		"theme = default\n\n" +
+		"# Colour depth: auto detects it (COLORTERM / TERM); set truecolor, 256 or 16 when it guesses wrong,\n" +
+		"# e.g. inside tmux or over ssh. Themes need truecolor or 256 colours to look right.\n" +
+		"colors = auto\n",
+	)
+	strings.write_string(&sb, DEFAULT_CONFIG_KEYS_HEAD)
 	for info in KEY_INFO {
 		if info.name == "" { continue }
 		fmt.sbprintf(&sb, "# key.%s = %s\n", info.name, info.keys)
@@ -95,7 +125,6 @@ config_load :: proc() -> Config {
 		log_max_size = 1 << 20,
 		status_tree  = true,
 		left_width   = 38,
-		focus_weight = 3,
 	}
 
 	dir := config_dir(context.temp_allocator)
@@ -132,16 +161,26 @@ config_parse :: proc(text: string, base: Config) -> Config {
 			case strings.equal_fold(value, "tree"): cfg.status_tree = true
 			case strings.equal_fold(value, "flat"): cfg.status_tree = false
 			}
-		} else if key == "left_width" || key == "focus_weight" {
+		} else if key == "left_width" {
 			n, ok := strconv.parse_int(value, 10)
-			lo := 15 if key == "left_width" else 1
-			hi := 85 if key == "left_width" else 10
-			if !ok || n < lo || n > hi {
-				append(&cfg.warnings, fmt.aprintf("%s = %s: expected a number from %d to %d", key, value, lo, hi))
-			} else if key == "left_width" {
-				cfg.left_width = n
+			if !ok || n < 15 || n > 85 {
+				append(&cfg.warnings, fmt.aprintf("left_width = %s: expected a number from 15 to 85", value))
 			} else {
-				cfg.focus_weight = n
+				cfg.left_width = n
+			}
+		} else if key == "theme" {
+			if i, ok := theme_find(value); ok {
+				cfg.theme = i
+			} else {
+				append(&cfg.warnings, fmt.aprintf("theme = %s: unknown theme (available: %s)", value, theme_names()))
+			}
+		} else if key == "colors" {
+			switch {
+			case strings.equal_fold(value, "auto"): cfg.colors = .Auto
+			case strings.equal_fold(value, "truecolor"), strings.equal_fold(value, "24bit"): cfg.colors = .True_Color
+			case value == "256": cfg.colors = .Ansi256
+			case value == "16": cfg.colors = .Ansi16
+			case: append(&cfg.warnings, fmt.aprintf("colors = %s: expected auto, truecolor, 256 or 16", value))
 			}
 		} else if key == "pull_strategy" {
 			if s, ok := git.pull_strategy_parse(value); ok {

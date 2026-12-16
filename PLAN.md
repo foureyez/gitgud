@@ -216,16 +216,16 @@ detail requests, stale results dropped by sequence number.
 
 | File | Responsibility |
 |------|---------------|
-| `views.odin`    | `Ref_Tab` (Branches, Tags), `View_Id`, `View` per data view (rows, selection, detail), selection kept across reloads by key |
+| `views.odin`    | `Ref_Tab` (Local, Remote, Tags), `View_Id`, `View` per data view (rows, selection, detail), selection kept across reloads by key |
 | `tasks.odin`    | `Job`/`Result`, `spawn`, worker: runs git, parses, colours and indexes off the UI thread |
 | `diffcolor.odin`| Diff line styling |
 | `state.odin`    | Bindings, `app_tick` (resolve repo → lazy load → coalesced detail request), result handlers |
 
-The UI is a single lazygit-style screen: four lists stacked on the left (1 Status, 2 Branches, 3 Commits, 4 Stash; the focused one is taller) and the diff on the right (`z` makes it full-screen). Commits shows the branch or tag selected in Branches. `Space` on a local branch switches, on a tag checks out detached, on a remote branch asks to create a tracking branch; failures show git's message in a dialog. `left_width` / `focus_weight` tune the layout.
+The UI is a single screen inspired by lazygit: four lists stacked on the left (1 Status, 2 Branches, 3 Commits, 4 Stash; fixed heights, Stash is one line until focused, `.` maximizes the focused one) and the diff on the right (`z` makes it full-screen). Commits shows the branch or tag selected in Branches. `Space` on a local branch switches, on a tag checks out detached, on a remote branch asks to create a tracking branch; failures show git's message in a dialog. `left_width` tunes the layout.
 
 Status pane: `status_view = tree|flat` in config; in tree view `Space` on a folder stages/unstages everything inside it and `←`/`→` fold it.
 
-Keys: `1`-`4` panes, `Tab`/`Shift+Tab` next/previous list, `Enter`/`Esc` focus in/out, `[`/`]` branches/tags, `z` zoom, `Space` act (stage / checkout), `a` stage all, `j/k` move, `r` refresh all, `?` help.
+Keys: `1`-`4` panes, `Tab`/`Shift+Tab` next/previous list, `Enter`/`Esc` focus in/out, `[`/`]` Local/Remote/Tags tabs, `.` maximize list, `z` zoom, `Space` act (stage / checkout), `a` stage all, `j/k` move, `r` refresh all, `?` help.
 
 Commit (`c`, form with subject + description), push (`P`) and pull (`p`, `pull_strategy`) run as background jobs, and every key is remappable via `key.<action>` config lines.
 
@@ -264,3 +264,6 @@ Build script: `odin build src -out:build/gitgud -vet` plus `-debug` (default) or
 `-o:speed` (`release`); any further args are passed through to `odin build`.
 `build/` is gitignored.
 
+### Colours and themes
+
+`Color` is ANSI-16 | RGB | default, with automatic fallback to 256 / 16 colours by terminal capability. 20 built-in themes (Catppuccin x4, Dracula, Nord, Gruvbox x2, Tokyo Night, Solarized x2, One Dark, Monokai, Rosé Pine x3, Kanagawa, Everforest x2, plus `default` = terminal colours), selected with `theme = <name>` and `colors = auto|truecolor|256|16` in the config; `gitgud --themes` previews them.

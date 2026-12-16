@@ -155,8 +155,11 @@ load_list :: proc(j: ^Job, res: ^Result) {
 	case .Status:
 		s, err := git.status_load(j.dir)
 		res.payload, res.err = s, err
-	case .Branches:
-		r, err := git.refs_load(.Branches, j.dir)
+	case .Local:
+		r, err := git.refs_load(.Local, j.dir)
+		res.payload, res.err = r, err
+	case .Remote:
+		r, err := git.refs_load(.Remote, j.dir)
 		res.payload, res.err = r, err
 	case .Tags:
 		r, err := git.refs_load(.Tag, j.dir)

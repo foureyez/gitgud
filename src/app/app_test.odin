@@ -12,13 +12,13 @@ test_colorize_diff :: proc(t: ^testing.T) {
 	spans := colorize_diff(text)
 	defer delete(spans)
 	testing.expect_value(t, len(spans), 8)
-	testing.expect_value(t, spans[0].style, STYLE_DIFF_META)
-	testing.expect_value(t, spans[1].style, STYLE_DIFF_HDR)
-	testing.expect_value(t, spans[3].style, STYLE_DIFF_HUNK)
-	testing.expect_value(t, spans[4].style, STYLE_DIFF_REM)
-	testing.expect_value(t, spans[5].style, STYLE_DIFF_ADD)
+	testing.expect_value(t, spans[0].style, S.diff_meta)
+	testing.expect_value(t, spans[1].style, S.diff_hdr)
+	testing.expect_value(t, spans[3].style, S.diff_hunk)
+	testing.expect_value(t, spans[4].style, S.diff_rem)
+	testing.expect_value(t, spans[5].style, S.diff_add)
 	testing.expect_value(t, spans[6].style, tui.STYLE_DEFAULT)
-	testing.expect_value(t, spans[7].style, STYLE_COMMIT)
+	testing.expect_value(t, spans[7].style, S.commit)
 	// The text is not copied and keeps its newlines.
 	testing.expect_value(t, spans[5].text, "+new\n")
 }
@@ -74,43 +74,45 @@ test_local_name :: proc(t: ^testing.T) {
 }
 
 @(test)
-test_branch_sections :: proc(t: ^testing.T) {
+test_branch_tabs :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
-	v: View
-	defer view_destroy(&v)
 
-	raw := strings.clone(
-		"refs/heads/main\x1fmain\x1fa\x1f*\x1f\x1f\x1f2\x1fs\n" +
-		"refs/heads/dev\x1fdev\x1fb\x1f \x1f\x1f\x1f1\x1fs\n" +
-		"refs/remotes/origin/main\x1forigin/main\x1fa\x1f \x1f\x1f\x1f2\x1fs\n",
-	)
-	view_set_source(&v, git.refs_parse(raw))
+	// Local tab: a marker column lines the names up, the checked-out branch is marked.
+	local: View
+	defer view_destroy(&local)
+	view_set_source(&local, git.refs_parse(strings.clone(
+		"refs/heads/main\x1fmain\x1fa\x1f*\x1forigin/main\x1f[ahead 1]\x1f2\x1fs\n" +
+		"refs/heads/dev\x1fdev\x1fb\x1f \x1f\x1f\x1f1\x1fs\n",
+	)))
+	testing.expect_value(t, len(local.items), 2) // no headings or rules any more
+	testing.expect_value(t, local.items[0].text, "* main [ahead 1]")
+	testing.expect_value(t, local.items[1].text, "  dev ")
+	testing.expect_value(t, local.items[0].style, S.branch_current)
+	testing.expect_value(t, local.items[0].kind, tui.Item_Kind.Normal)
+	testing.expect_value(t, view_key(&local, 1), "refs/heads/dev")
 
-	// rule / main / dev / Remote Branches / rule / origin/main (no label for local branches)
-	testing.expect_value(t, len(v.items), 6)
-	testing.expect_value(t, v.items[0].kind, tui.Item_Kind.Rule)
-	testing.expect_value(t, v.items[3].kind, tui.Item_Kind.Header)
-	testing.expect_value(t, v.items[3].text, "Remote Branches")
-	testing.expect_value(t, v.items[4].kind, tui.Item_Kind.Rule)
-	testing.expect_value(t, v.items[5].text, "origin/main")
-	for it in v.items { testing.expect(t, it.text != "Local Branches") }
+	// Remote tab: plain names in the remote colour.
+	remote: View
+	defer view_destroy(&remote)
+	view_set_source(&remote, git.refs_parse(strings.clone(
+		"refs/remotes/origin/main\x1forigin/main\x1fa\x1f \x1f\x1f\x1f2\x1fs\n" +
+		"refs/remotes/origin/feature/x\x1forigin/feature/x\x1fb\x1f \x1f\x1f\x1f1\x1fs\n",
+	)))
+	testing.expect_value(t, len(remote.items), 2)
+	testing.expect_value(t, remote.items[1].text, "origin/feature/x")
+	testing.expect_value(t, remote.items[1].style, S.remote)
+	testing.expect_value(t, local_name(remote.items[1].text), "feature/x")
 
-	// The selection starts on a real row and maps back to the right ref.
-	testing.expect_value(t, v.list_state.selected, 1)
-	testing.expect_value(t, view_selected_src(&v), 0)
-	testing.expect_value(t, view_key(&v, 5), "refs/remotes/origin/main")
-	testing.expect_value(t, view_key(&v, 3), "") // headers have no key
-	testing.expect_value(t, view_row_of_src(&v, 2), 5)
+	// Tags tab: plain names.
+	tags: View
+	defer view_destroy(&tags)
+	view_set_source(&tags, git.refs_parse(strings.clone("refs/tags/v1\x1fv1\x1fa\x1f \x1f\x1f\x1f1\x1fs\n")))
+	testing.expect_value(t, tags.items[0].text, "v1")
 
-	tui.list_step(v.items, &v.list_state, 2) // main -> dev -> (header, rule) -> origin/main
-	testing.expect_value(t, v.list_state.selected, 5)
-
-	// Only remotes: no leading rule, the label comes first.
-	only := git.refs_parse(strings.clone("refs/remotes/origin/main\x1forigin/main\x1fa\x1f \x1f\x1f\x1f2\x1fs\n"))
-	view_set_source(&v, only)
-	testing.expect_value(t, len(v.items), 3)
-	testing.expect_value(t, v.items[0].kind, tui.Item_Kind.Header)
-	testing.expect_value(t, v.list_state.selected, 2)
+	// "does the local branch exist" is answered from the Local list.
+	locals := local.source.(git.Ref_List)
+	testing.expect(t, local_branch_exists(locals, "dev"))
+	testing.expect(t, !local_branch_exists(locals, "feature/x"))
 }
 
 tree_status :: proc() -> git.Status {
@@ -175,8 +177,8 @@ test_status_tree_rows :: proc(t: ^testing.T) {
 	testing.expect_value(t, view_key(&v, 1), "dir|src/app")
 
 	// Folder colour: src/app has an unstaged file, top/ is fully staged.
-	testing.expect_value(t, v.items[1].style, STYLE_CHANGED)
-	testing.expect_value(t, v.items[6].style, STYLE_STAGED)
+	testing.expect_value(t, v.items[1].style, S.changed)
+	testing.expect_value(t, v.items[6].style, S.staged)
 
 	// The selection starts on the first row and never needs a header skip.
 	testing.expect_value(t, v.list_state.selected, 0)

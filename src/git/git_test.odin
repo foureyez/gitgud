@@ -2,6 +2,7 @@ package git
 
 import "core:fmt"
 import "core:os"
+import "core:slice"
 import "core:strings"
 import "core:testing"
 
@@ -177,23 +178,30 @@ test_real_repo :: proc(t: ^testing.T) {
 	testing.expect(t, sh(tmp, "branch", "-D", "feature")) // now only origin/feature exists
 	testing.expect(t, sh(tmp, "branch", "zzz-local"))
 
-	br, berr := refs_load(.Branches, tmp)
-	testing.expect_value(t, berr, "")
-	names := make([dynamic]string, context.temp_allocator)
-	for r in br.refs { append(&names, r.name) }
-	// Local branches first (newest first within each group), then remotes; no origin/HEAD.
-	testing.expect_value(t, len(br.refs), 4)
-	for r, i in br.refs { testing.expect_value(t, ref_is_remote(r), i >= 2) }
-	testing.expect(t, br.refs[0].name == "zzz-local" || br.refs[0].name == "main")
-	has_remote_feature := false
-	for r in br.refs { if r.name == "origin/feature" { has_remote_feature = true } }
-	testing.expect(t, has_remote_feature)
-	for r in br.refs { if !ref_is_remote(r) { testing.expect_value(t, r.current, r.name == "main") } }
-	ref_list_free(&br)
+	locals, lberr := refs_load(.Local, tmp)
+	testing.expect_value(t, lberr, "")
+	testing.expect_value(t, len(locals.refs), 2) // main and zzz-local; "feature" now exists only on the remote
+	for r in locals.refs {
+		testing.expect(t, !ref_is_remote(r))
+		testing.expect_value(t, r.current, r.name == "main")
+	}
+	ref_list_free(&locals)
+
+	remotes, rerr := refs_load(.Remote, tmp)
+	testing.expect_value(t, rerr, "")
+	rnames := make([dynamic]string, context.temp_allocator)
+	for r in remotes.refs {
+		testing.expect(t, ref_is_remote(r))
+		append(&rnames, r.name)
+	}
+	testing.expect_value(t, len(remotes.refs), 2) // origin/main and origin/feature; no origin/HEAD alias
+	testing.expect(t, slice.contains(rnames[:], "origin/feature"))
+	testing.expect(t, slice.contains(rnames[:], "origin/main"))
+	ref_list_free(&remotes)
 
 	// Checkout flows.
 	testing.expect_value(t, checkout_track("feature", "origin/feature", tmp), "")
-	cur, _ := refs_load(.Branches, tmp)
+	cur, _ := refs_load(.Local, tmp)
 	for r in cur.refs { if r.name == "feature" { testing.expect(t, r.current && r.upstream == "origin/feature") } }
 	ref_list_free(&cur)
 	testing.expect_value(t, checkout_branch("main", tmp), "")

@@ -47,6 +47,18 @@ Action :: enum {
 	Top,
 	Bottom,
 	Refresh,
+	Init, // when there is no repository: create one here (git init)
+	Delete, // d: delete the selected item of the focused list, asking first (discard changes / drop a stash)
+	Discard, // Status: throw away the changes of the selected file or folder (asks first)
+	Filter, // /: type to list only the rows of the focused list that contain the text
+	Copy, // y: copy the selected item's identity to the clipboard: commit hash, branch name, file path, stash name
+	Amend, // replace the last commit: edit its message and add what is staged
+	Fetch, // download new commits from every remote (git fetch --all --prune)
+	Branch_New, // new branch from the selected ref (Branches pane) or HEAD, named in a dialog
+	Branch_Delete, // Branches pane: delete the selected branch / tag / remote branch (asks first)
+	Stash_Apply, // Stash: put the selected stash's changes back, keeping the stash
+	Stash_Pop, // Stash: apply the selected stash and drop it
+	Stash_Drop, // Stash: delete the selected stash (asks first)
 	Stage_All, // Status: stage everything, or unstage everything when nothing is left unstaged
 	Stage, // stage / unstage the Status selection, from any pane
 	Checkout, // check out the selected ref of the Branches pane, from any pane
@@ -121,6 +133,7 @@ Modal_Kind :: enum {
 	Message, // shows `body` until dismissed (errors)
 	Commit, // the commit message form
 	Palette, // the command palette (palette.odin)
+	Input, // a one-line text question (new branch name ...)
 }
 
 Commit_Field :: enum {
@@ -135,6 +148,8 @@ Commit_Form :: struct {
 	field:   Commit_Field, // which one has the cursor
 	busy:    bool, // the commit is running; input is ignored
 	error:   string, // owned; last failure (git / hook output) or validation message
+	amend:   bool, // replacing the last commit rather than adding one
+	note:    string, // owned; a warning shown above the hint (e.g. the commit is already pushed)
 }
 
 // Modal is a centred dialog that takes all keyboard input while open.
@@ -143,6 +158,11 @@ Modal :: struct {
 	title: string, // static
 	body:  string, // owned
 	job:   Job, // owned strings; spawned on Confirm
+	input:  tui.Text_Edit, // kind == .Input: the text being typed
+	input_label: string, // static: the field's title
+	input_error: string, // owned; last failure or validation message
+	input_busy:  bool, // the job is running; input is ignored
+	strict: bool, // a destructive question: only `y` confirms, Enter does not
 	form:  Commit_Form, // kind == .Commit
 }
 
@@ -155,6 +175,8 @@ App_State :: struct {
 	maximized:     bool, // the focused list fills the left column (Tab / 1-4 switch which one)
 	left_width:    int, // percent of the screen taken by the left column
 	repo:          Repo_State,
+	repo_error:    string, // owned; why the repository could not be opened (repo == .Failed)
+	repo_no_git:   bool, // ... because git itself is missing
 	repo_dir:      string, // owned; the repository top-level directory
 	title:         string, // owned; outer frame title (branch, ahead/behind)
 	status:        string, // owned; last message, "" when none
@@ -176,6 +198,14 @@ App_State :: struct {
 	key_has:       [Action]bool,
 	palette:       Palette,
 	config_path:   string, // "" = the user's config file; tests point it at a temporary one
+	cwd:           string, // owned; the folder gitgud was started in
+	filtering:     bool, // the filter prompt is open: keys go to it
+	filter_view:   View_Id, // the list being filtered
+	filter_edit:   tui.Text_Edit,
+	pending_osc52: string, // owned; escape sequence to send to the terminal between frames (clipboard)
+	git_dir:       string, // owned; the repository's .git directory (watched for changes made elsewhere)
+	watch:         Watch_Stamp, // modification times of the files in git_dir at the last look
+	auto_refresh:  bool, // reload when the terminal regains focus or git's files change
 	mutating:      Task_Kind, // the repo-changing job in flight (.None when idle); only one runs at a time
 	want_suspend:  bool, // set by the Suspend action; the loop calls tui.suspend
 
@@ -198,6 +228,7 @@ app_apply_config :: proc(state: ^App_State, cfg: ^Config) {
 	state.pull_strategy = cfg.pull_strategy
 	state.left_width = cfg.left_width
 	state.theme, state.colors = cfg.theme, cfg.colors
+	state.auto_refresh = cfg.auto_refresh
 	state.log_level, state.log_enabled = cfg.log_level, cfg.log_enabled
 	for a in Action {
 		if !cfg.key_set[a] { continue }
@@ -213,6 +244,11 @@ app_apply_config :: proc(state: ^App_State, cfg: ^Config) {
 
 app_destroy :: proc(state: ^App_State) {
 	for k in state.key_override { delete(k) }
+	delete(state.repo_error)
+	tui.text_edit_destroy(&state.filter_edit)
+	delete(state.pending_osc52)
+	delete(state.cwd)
+	delete(state.git_dir)
 	for &v in state.views { view_destroy(&v) }
 	modal_close(state)
 	keymap_destroy(&state.keymap)
@@ -290,9 +326,14 @@ set_focus :: proc(state: ^App_State, panel: Panel) {
 action_available :: proc(state: ^App_State, a: Action) -> bool {
 	#partial switch a {
 	case .Fold, .Unfold: return state.views[.Status].tree // acts on the Status tree, whichever pane has focus
-	case .Activate: return context_pane(state) == .Status || state.focus == .Branches // "the selection here"
+	case .Init: return state.repo == .Failed && !state.repo_no_git // only offered when there is no repository
+	case .Discard: return context_pane(state) == .Status // destructive: only when the Status list is what you are looking at
+	case .Stash_Apply, .Stash_Pop, .Stash_Drop: return context_pane(state) == .Stash
+	case .Branch_Delete: return context_pane(state) == .Branches
+	case .Delete: return context_pane(state) == .Status || context_pane(state) == .Stash || context_pane(state) == .Branches
+	case .Activate: return context_pane(state) == .Status || context_pane(state) == .Stash || state.focus == .Branches // "the selection here"
 	case .Focus_In: return state.focus != .Detail
-	case .Focus_Out: return state.focus == .Detail || state.focus == .Commits || state.maximized
+	case .Focus_Out: return state.focus == .Detail || state.focus == .Commits || state.maximized || focused_list_filter(state) != ""
 	}
 	return true
 }
@@ -328,11 +369,14 @@ diff_scroll_by :: proc(state: ^App_State, delta: int) {
 
 modal_close :: proc(state: ^App_State) {
 	if state.modal.kind == .Palette { palette_destroy(&state.palette) }
+	tui.text_edit_destroy(&state.modal.input)
+	delete(state.modal.input_error)
 	delete(state.modal.body)
 	job_free(&state.modal.job)
 	tui.text_edit_destroy(&state.modal.form.subject)
 	tui.text_edit_destroy(&state.modal.form.body)
 	delete(state.modal.form.error)
+	delete(state.modal.form.note)
 	state.modal = {}
 }
 
@@ -341,9 +385,9 @@ modal_message :: proc(state: ^App_State, title, body: string) {
 	state.modal = Modal{kind = .Message, title = title, body = strings.clone(body)}
 }
 
-modal_confirm :: proc(state: ^App_State, title, body: string, job: Job) {
+modal_confirm :: proc(state: ^App_State, title, body: string, job: Job, strict := false) {
 	modal_close(state)
-	state.modal = Modal{kind = .Confirm, title = title, body = strings.clone(body), job = job_clone(job)}
+	state.modal = Modal{kind = .Confirm, title = title, body = strings.clone(body), job = job_clone(job), strict = strict}
 }
 
 // ── Task orchestration ───────────────────────────────────────────────────────
@@ -352,8 +396,8 @@ modal_confirm :: proc(state: ^App_State, title, body: string, job: Job) {
 // tree, remotes). Loads only read, so they may overlap with anything.
 is_mutation :: proc(k: Task_Kind) -> bool {
 	switch k {
-	case .Stage, .Checkout, .Commit, .Push, .Pull: return true
-	case .None, .Root, .List, .Detail: return false
+	case .Stage, .Checkout, .Commit, .Push, .Pull, .Discard, .Init, .Stash, .Branch, .Fetch: return true
+	case .None, .Root, .List, .Detail, .Last_Message, .Copy: return false
 	}
 	return false
 }
@@ -364,11 +408,18 @@ MUTATION_ING := [Task_Kind]string {
 	.Root     = "",
 	.List     = "",
 	.Detail   = "",
+	.Last_Message = "",
+	.Copy     = "",
 	.Stage    = "staging",
 	.Checkout = "checking out",
 	.Commit   = "committing",
 	.Push     = "pushing",
 	.Pull     = "pulling",
+	.Discard  = "discarding",
+	.Init     = "creating the repository",
+	.Stash    = "working on a stash",
+	.Branch   = "changing branches",
+	.Fetch    = "fetching",
 }
 
 // run_job starts a background job and records it as running activity, so the
@@ -434,6 +485,12 @@ app_tick :: proc(state: ^App_State) {
 	refs := &state.views[refs_id]
 	if refs.loaded { retarget_commits(state, refs) }
 
+	// Scrolling towards the end of the loaded history asks for the next page.
+	if cv := &state.views[.Commits]; commits_want_more(cv) {
+		cv.limit += COMMITS_PAGE
+		start_list_load(state, .Commits)
+	}
+
 	did := detail_view_id(state)
 	dv := &state.views[did]
 	if dv.loaded { request_detail(state, did, dv) }
@@ -472,14 +529,14 @@ start_list_load :: proc(state: ^App_State, id: View_Id, ref := "") {
 	} else if v.loading {
 		return
 	}
+	if id == .Commits && v.limit == 0 { v.limit = COMMITS_PAGE }
 	v.loading = true
 	state.next_seq += 1
 	v.list_seq = state.next_seq
-	run_job(state, Job{kind = .List, view = id, seq = v.list_seq, dir = state.repo_dir, ref = v.list_ref if id == .Commits else ""})
+	run_job(state, Job{kind = .List, view = id, seq = v.list_seq, dir = state.repo_dir, ref = v.list_ref if id == .Commits else "", limit = v.limit if id == .Commits else 0})
 }
 
 // reload_all refreshes every view that has been loaded (after HEAD moved).
-@(private = "file")
 reload_all :: proc(state: ^App_State) {
 	for id in View_Id {
 		v := &state.views[id]
@@ -514,7 +571,7 @@ request_detail :: proc(state: ^App_State, id: View_Id, v: ^View) {
 	case git.Status:
 		e := s.entries[sel]
 		job.path, job.orig_path = e.path, e.orig_path
-		job.source = .Untracked if e.kind == .Untracked else .Worktree_Vs_Head
+		job.source = git.diff_source_for(e)
 	case git.Commit_List:
 		job.source, job.ref = .Commit, s.commits[sel].hash
 	case git.Stash_List:
@@ -579,13 +636,20 @@ handle_event :: proc(state: ^App_State, ev: tui.Event) -> (quit: bool) {
 		handle_mouse(state, e)
 	case tui.Custom_Event:
 		handle_custom(state, e)
+	case tui.Focus_Event:
+		if e.focused { focus_gained(state) }
 	case tui.Paste_Event:
 		log.debugf("paste %d bytes", len(e.text))
 		if state.modal.kind == .Commit && !state.modal.form.busy {
 			form := &state.modal.form
 			tui.text_edit_insert_string(&form.subject if form.field == .Subject else &form.body, e.text)
 		}
+		if state.filtering {
+			tui.text_edit_insert_string(&state.filter_edit, e.text)
+			view_set_filter(&state.views[state.filter_view], tui.text_edit_string(&state.filter_edit, context.temp_allocator))
+		}
 		if state.modal.kind == .Palette { palette_paste(state, e.text) }
+		if state.modal.kind == .Input && !state.modal.input_busy { tui.text_edit_insert_string(&state.modal.input, e.text) }
 	case tui.Resize_Event:
 	}
 	return false
@@ -598,6 +662,7 @@ key_bindings :: proc(state: ^App_State) -> []Binding {
 	case state.modal.kind == .Message: return MESSAGE_BINDINGS
 	case state.modal.kind == .Commit: return nil // handled by handle_commit_key
 	case state.modal.kind == .Palette: return nil // handled by handle_palette_key
+	case state.modal.kind == .Input: return nil // handled by handle_input_key
 	case state.show_help: return POPUP_BINDINGS
 	}
 	return state.keymap.bindings
@@ -607,7 +672,11 @@ key_bindings :: proc(state: ^App_State) -> []Binding {
 handle_key :: proc(state: ^App_State, ke: tui.Key_Event) -> (quit: bool) {
 	log.debugf("key %v", ke)
 	if state.modal.kind == .Commit { return handle_commit_key(state, ke) }
+	if state.filtering { return handle_filter_key(state, ke) }
 	if state.modal.kind == .Palette { return handle_palette_key(state, ke) }
+	if state.modal.kind == .Input { return handle_input_key(state, ke) }
+	// Enter must not confirm a destructive question: it is too easy to press by habit.
+	if state.modal.kind == .Confirm && state.modal.strict && ke.key == .Enter { return false }
 	// Raw mode disables SIGINT; Ctrl+C is a normal binding.
 	action, ok := tui.binding_find(key_bindings(state), ke)
 	if !ok { return false }
@@ -643,7 +712,7 @@ apply_action :: proc(state: ^App_State, action: Action) -> (quit: bool) {
 	case .Focus_In:
 		focus_in(state)
 	case .Focus_Out:
-		focus_out(state)
+		if !clear_filter(state) { focus_out(state) } // Esc first removes a filter, then moves focus
 	case .Sub_Prev:
 		state.refs_tab = Ref_Tab((int(state.refs_tab) + len(Ref_Tab) - 1) % len(Ref_Tab))
 	case .Sub_Next:
@@ -664,6 +733,30 @@ apply_action :: proc(state: ^App_State, action: Action) -> (quit: bool) {
 		refresh(state)
 	case .Stage:
 		stage_selected(state)
+	case .Delete:
+		delete_selected(state)
+	case .Discard:
+		discard_selected(state)
+	case .Fetch:
+		if state.repo == .Ready { run_job(state, Job{kind = .Fetch, dir = state.repo_dir}) }
+	case .Filter:
+		start_filter(state)
+	case .Copy:
+		copy_selected(state)
+	case .Amend:
+		if state.repo == .Ready { run_job(state, Job{kind = .Last_Message, dir = state.repo_dir}) }
+	case .Branch_New:
+		branch_new(state)
+	case .Branch_Delete:
+		branch_delete_selected(state)
+	case .Stash_Apply:
+		stash_selected(state, .Apply)
+	case .Stash_Pop:
+		stash_selected(state, .Pop)
+	case .Stash_Drop:
+		stash_selected(state, .Drop)
+	case .Init:
+		init_here(state)
 	case .Checkout:
 		checkout_selected(state)
 	case .Activate:
@@ -840,6 +933,8 @@ activate_selected :: proc(state: ^App_State) {
 	if state.repo != .Ready { return }
 	if context_pane(state) == .Status {
 		stage_selected(state)
+	} else if context_pane(state) == .Stash {
+		stash_selected(state, .Apply)
 	} else if state.focus == .Branches {
 		checkout_selected(state)
 	}
@@ -961,7 +1056,7 @@ submit_commit :: proc(state: ^App_State) {
 	delete(form.error)
 	form.error = ""
 	form.busy = true
-	if !run_job(state, Job{kind = .Commit, dir = state.repo_dir, subject = subject, body = body}) {
+	if !run_job(state, Job{kind = .Commit, dir = state.repo_dir, subject = subject, body = body, amend = form.amend}) {
 		form.busy = false // another operation is still running; keep the text and let the user retry
 		delete(form.error)
 		form.error = strings.clone(fmt.tprintf("Still %s: try again in a moment", MUTATION_ING[state.mutating]))
@@ -986,7 +1081,7 @@ move :: proc(state: ^App_State, delta: int) {
 }
 
 handle_mouse :: proc(state: ^App_State, m: tui.Mouse_Event) {
-	if state.show_help || state.modal.kind != .None { return }
+	if state.show_help || state.modal.kind != .None || state.filtering { return }
 	f := &state.frame
 	hit, found := Panel.Status, false
 	for p in Panel {
@@ -1041,23 +1136,33 @@ handle_custom :: proc(state: ^App_State, ce: tui.Custom_Event) {
 	defer {
 		delete(res.key)
 		delete(res.text)
+		delete(res.aux)
 		delete(res.err)
 		free(res)
 	}
 	finish_activity(state, res.kind, res.view)
-	if is_mutation(res.kind) { state.mutating = .None }
+	if is_mutation(res.kind) {
+		state.mutating = .None
+		state.watch = watch_stamp(state.git_dir) // what we just did is not "someone else changed the repo"
+	}
 
 	switch res.kind {
 	case .None:
 	case .Root:
 		if res.err != "" {
 			state.repo = .Failed
+			repo_failed(state, res.err)
 			state_set_status(state, "%s", res.err)
 			return
 		}
+		delete(state.repo_error)
+		state.repo_error, state.repo_no_git = "", false
 		state.repo = .Ready
 		delete(state.repo_dir)
 		state.repo_dir, res.text = res.text, "" // keep the string; res no longer owns it
+		delete(state.git_dir)
+		state.git_dir, res.aux = res.aux, ""
+		state.watch = watch_stamp(state.git_dir)
 	case .List:
 		apply_list(state, res)
 	case .Detail:
@@ -1078,8 +1183,51 @@ handle_custom :: proc(state: ^App_State, ce: tui.Custom_Event) {
 			return
 		}
 		modal_close(state)
-		state_set_status(state, "Committed %s", res.text)
+		state_set_status(state, "%s %s", "Amended" if res.amend else "Committed", res.text)
 		reload_all(state)
+	case .Copy:
+		state_set_status(state, "%s", res.text)
+		if res.aux != "" { // no local clipboard tool: ask the terminal to do it
+			delete(state.pending_osc52)
+			state.pending_osc52 = strings.clone(osc52_sequence(res.aux))
+		}
+	case .Last_Message:
+		if res.err != "" {
+			state_set_status(state, "%s", res.err)
+		} else if state.modal.kind == .None {
+			open_amend_form(state, res.text)
+		}
+	case .Fetch:
+		if res.err != "" {
+			modal_message(state, " Fetch failed ", res.err)
+		} else {
+			state_set_status(state, "%s", res.text)
+		}
+		reload_all(state) // a partial fetch may still have moved some remote branches
+	case .Branch:
+		handle_branch_result(state, res)
+	case .Stash:
+		verb := "applying" if res.stash_op == .Apply else ("popping" if res.stash_op == .Pop else "dropping")
+		if res.err != "" {
+			modal_message(state, fmt.tprintf(" Stash: %s failed ", verb), res.err)
+		} else {
+			state_set_status(state, "%s", res.text)
+		}
+		reload_all(state) // a failed pop may still have changed the working tree
+	case .Init:
+		if res.err != "" {
+			modal_message(state, " git init failed ", res.err)
+			return
+		}
+		state_set_status(state, "Created a repository in %s", state.cwd)
+		state.repo = .Unresolved // look again: app_tick resolves it and loads the lists
+	case .Discard:
+		if res.err != "" {
+			modal_message(state, " Discard failed ", res.err)
+		} else {
+			state_set_status(state, "%s", res.text)
+		}
+		reload_all(state) // even after a failure: part of it may have been done
 	case .Push, .Pull:
 		if res.err != "" {
 			modal_message(state, " Push failed " if res.kind == .Push else " Pull failed ", res.err)
@@ -1097,7 +1245,6 @@ handle_custom :: proc(state: ^App_State, ce: tui.Custom_Event) {
 	}
 }
 
-@(private = "file")
 apply_list :: proc(state: ^App_State, res: ^Result) {
 	v := &state.views[res.view]
 	if res.seq != v.list_seq {
@@ -1116,7 +1263,9 @@ apply_list :: proc(state: ^App_State, res: ^Result) {
 	case git.Status:
 		set_title(state, p)
 		view_set_source(v, p)
-	case git.Commit_List: view_set_source(v, p)
+	case git.Commit_List:
+		v.exhausted = len(p.commits) < v.limit // fewer than asked for: that is all of the history
+		view_set_source(v, p)
 	case git.Stash_List: view_set_source(v, p)
 	case git.Ref_List:
 		first_load := !v.loaded
@@ -1165,11 +1314,15 @@ free_payload :: proc(p: ^Payload) {
 	p^ = nil
 }
 
-@(private = "file")
 set_title :: proc(state: ^App_State, s: git.Status) {
 	delete(state.title)
 	sb := strings.builder_make()
-	fmt.sbprintf(&sb, " gitgud  %s", s.branch if s.branch != "" else "?")
+	switch {
+	case s.branch == "(detached)" && len(s.oid) >= 7 && s.oid != "(initial)":
+		fmt.sbprintf(&sb, " gitgud  (detached at %s)", s.oid[:7]) // which commit, not just that HEAD is detached
+	case:
+		fmt.sbprintf(&sb, " gitgud  %s", s.branch if s.branch != "" else "?")
+	}
 	if s.ahead > 0 { fmt.sbprintf(&sb, " ↑%d", s.ahead) }
 	if s.behind > 0 { fmt.sbprintf(&sb, " ↓%d", s.behind) }
 	if len(s.entries) > 0 { strings.write_string(&sb, " *") }
@@ -1192,4 +1345,22 @@ shutdown_tasks :: proc(state: ^App_State) {
 		if ce, ok := ev.(tui.Custom_Event); ok { result_discard(cast(^Result)ce.data) }
 	}
 	clear(&state.activity)
+}
+
+// open_amend_form shows the commit form filled with the last commit's message.
+// Whatever is staged will be added to that commit; the message can be changed or left alone.
+open_amend_form :: proc(state: ^App_State, message: string) {
+	subject, body := git.message_split(message)
+	modal_close(state)
+	state.modal = Modal{kind = .Commit, title = " Amend last commit "}
+	form := &state.modal.form
+	form.amend = true
+	form.body.multiline = true
+	tui.text_edit_insert_string(&form.subject, subject)
+	tui.text_edit_insert_string(&form.body, body)
+	form.field = .Subject
+	// Amending rewrites a commit; if it is already on the remote that means a force-push later.
+	if st, ok := state.views[.Status].source.(git.Status); ok && st.upstream != "" && st.ahead == 0 {
+		form.note = strings.clone(fmt.tprintf("Already on %s: amending rewrites it, so pushing needs a force-push.", st.upstream))
+	}
 }

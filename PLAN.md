@@ -266,8 +266,22 @@ Build script: `odin build src -out:build/gitgud -vet` plus `-debug` (default) or
 
 ### Colours and themes
 
-`Color` is ANSI-16 | RGB | default, with automatic fallback to 256 / 16 colours by terminal capability. 20 built-in themes (Catppuccin x4, Dracula, Nord, Gruvbox x2, Tokyo Night, Solarized x2, One Dark, Monokai, Rosé Pine x3, Kanagawa, Everforest x2, plus `default` = terminal colours), selected with `theme = <name>` and `colors = auto|truecolor|256|16` in the config; `gitgud --themes` previews them.
+`Color` is ANSI-16 | RGB | default, with automatic fallback to 256 / 16 colours by terminal capability. 22 built-in themes (Catppuccin x4, Dracula, Nord, Gruvbox x4 incl. the "hard" contrast, Tokyo Night, Solarized x2, One Dark, Monokai, Rosé Pine x3, Kanagawa, Everforest x2, plus `default` = terminal colours), selected with `theme = <name>` and `colors = auto|truecolor|256|16` in the config; `gitgud --themes` previews them.
 
 ### Command palette
 
 `Ctrl+P` opens a palette to run any command and to change settings live (theme with preview, colours, status view, column width, pull strategy, log level) and edit keyboard shortcuts by pressing the new key. Changes are saved into the existing config file in place (comments preserved). Version: `0.0.1-preview`.
+
+### Discarding changes
+
+`d` in the Status pane discards the selected file's changes, or every change under the selected folder, after a strict confirmation (only `y` confirms). The plan (`git.discard_plan`) restores tracked paths from HEAD (staged and unstaged), removes staged new files, deletes untracked files and skips conflicts; it is computed from the status entries and described in the dialog before anything runs.
+
+### Round 2: everyday workflow and robustness
+
+- Not-a-repository / missing-git screen with `git init`; history pages in as you scroll (300 at a time); the lists refresh when
+  git's files change or the window regains focus (`auto_refresh`); a file's staged and unstaged changes are shown as two parts;
+  a detached HEAD shows its hash; control characters in names are displayed safely.
+- Stash apply / pop / drop (by commit hash); new branch (name dialog), delete branch / tag / remote branch (force question for an
+  unmerged branch); fetch (`--all --prune`); amend (reword and add staged, with a pushed-commit warning); copy a hash / name / path
+  (clipboard tool, OSC 52 over ssh); `/` filter for every list.
+- Next: hunk / line staging, a real file watcher (inotify / kqueue / ReadDirectoryChanges), stash create, rename branch, merge / rebase.

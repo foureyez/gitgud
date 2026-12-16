@@ -103,3 +103,13 @@ pull_strategy_parse :: proc(s: string) -> (Pull_Strategy, bool) {
 	}
 	return {}, false
 }
+
+// fetch_all downloads new commits from every remote and forgets remote branches
+// that were deleted there (--prune). Local branches and the working tree are not
+// touched. Returns git's error text.
+fetch_all :: proc(dir := "", allocator := context.allocator) -> (err: string) {
+	res := run({"fetch", "--all", "--prune", "--quiet"}, dir, allocator)
+	defer run_result_free(&res, allocator)
+	if !res.ok { return error_text(res, allocator) }
+	return ""
+}

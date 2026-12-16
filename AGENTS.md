@@ -130,3 +130,11 @@ bash build.sh bench                                      # perf regression check
   the user's other lines survive. Tests must set `state.config_path` to a temporary file.
 - README pictures are generated (`tools/screenshots.py`); regenerate them after a visible UI change. A test checks that
   every picture the README links exists.
+- Anything that changes the repository is an `is_mutation` job. Read-only helpers (`Last_Message`, `Copy`, loads) are not.
+  A new destructive operation gets a *strict* confirmation (`modal_confirm(..., strict = true)`) that says exactly what
+  will happen, and identifies its target by something stable (a hash), not a list position.
+- A test that triggers a real job (pressing a key that spawns, or a result handler that calls `reload_all` on loaded
+  views) must `shutdown_tasks` or use a state with no loaded lists, or it leaks and races with other tests.
+- Text that comes from git (names, subjects, paths) goes through `printable` before it is drawn.
+- New actions: KEY_INFO entry, enum value, `apply_action` / `action_available` cases, a palette command, a hint
+  group if it should be advertised, and the README (the test fails until the action is in the key table).

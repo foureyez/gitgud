@@ -68,7 +68,10 @@ run :: proc() {
 
 		// Drain every pending event before the next frame so key repeat and
 		// bursts of worker results cost one repaint.
-		ev := tui.poll_event(&term, -1)
+		// Wake up every WATCH_INTERVAL_MS to look for changes made outside the app; a quiet
+		// timeout repaints nothing, so an idle app still writes no bytes.
+		ev := tui.poll_event(&term, WATCH_INTERVAL_MS)
+		for ev == nil && !watch_poll(&app_state) { ev = tui.poll_event(&term, WATCH_INTERVAL_MS) }
 		for ev != nil {
 			if handle_event(&app_state, ev) { return }
 			if app_state.want_suspend {

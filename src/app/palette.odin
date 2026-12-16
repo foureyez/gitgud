@@ -25,6 +25,7 @@ Palette_Page :: enum {
 	Left_Width,
 	Pull_Strategy,
 	Log_Level,
+	Auto_Refresh,
 	Shortcuts, // every action with its keys
 	Shortcut, // the menu for one action: change, add, reset, unbind
 }
@@ -82,12 +83,23 @@ Palette_Command :: struct {
 
 @(private = "file")
 PALETTE_COMMANDS := [?]Palette_Command {
+	{.Init, "Git: Create a repository here (git init)…"},
 	{.Commit, "Git: Commit staged changes…"},
+	{.Amend, "Git: Amend the last commit…"},
 	{.Stage, "Git: Stage / unstage the selected change"},
 	{.Stage_All, "Git: Stage / unstage all changes"},
+	{.Discard, "Git: Discard changes to the selected file or folder…"},
+	{.Stash_Apply, "Git: Apply the selected stash"},
+	{.Stash_Pop, "Git: Pop the selected stash (apply and drop)…"},
+	{.Stash_Drop, "Git: Drop the selected stash…"},
 	{.Checkout, "Git: Check out the selected branch or tag"},
+	{.Branch_New, "Git: New branch…"},
+	{.Branch_Delete, "Git: Delete the selected branch, tag or remote branch…"},
 	{.Push, "Git: Push the current branch"},
 	{.Pull, "Git: Pull into the current branch"},
+	{.Fetch, "Git: Fetch all remotes"},
+	{.Filter, "Edit: Filter the focused list…"},
+	{.Copy, "Edit: Copy the selected hash / name / path"},
 	{.Refresh, "View: Refresh all lists"},
 	{.Zoom, "View: Toggle the full-screen diff"},
 	{.Maximize, "View: Toggle the maximized list"},
@@ -234,6 +246,7 @@ palette_rebuild :: proc(state: ^App_State) {
 		palette_add(p, {label = "Settings: Status view", detail = "tree" if state.views[.Status].tree else "flat", kind = .Open_Page, page = .Status_View})
 		palette_add(p, {label = "Settings: Left column width", detail = fmt.tprintf("%d%%", state.left_width), kind = .Open_Page, page = .Left_Width})
 		palette_add(p, {label = "Settings: Pull strategy", detail = pull_strategy_name(state.pull_strategy), kind = .Open_Page, page = .Pull_Strategy})
+		palette_add(p, {label = "Settings: Auto refresh", detail = "on" if state.auto_refresh else "off", kind = .Open_Page, page = .Auto_Refresh})
 		palette_add(p, {label = "Settings: Log level", detail = log_level_name(state.log_enabled, state.log_level), kind = .Open_Page, page = .Log_Level})
 		palette_add(p, {label = "Settings: Keyboard shortcuts", detail = "edit", kind = .Open_Page, page = .Shortcuts})
 		for c in PALETTE_COMMANDS {
@@ -286,6 +299,9 @@ palette_rebuild :: proc(state: ^App_State) {
 			}
 			palette_add(p, {label = pull_strategy_name(s), detail = desc, kind = .Choose, value = int(s), current = s == state.pull_strategy})
 		}
+	case .Auto_Refresh:
+		palette_add(p, {label = "On: reload when the window regains focus or git's files change", detail = "on", kind = .Choose, value = 1, current = state.auto_refresh})
+		palette_add(p, {label = "Off: only reload when you press r", detail = "off", kind = .Choose, value = 0, current = !state.auto_refresh})
 	case .Log_Level:
 		levels := [?]string{"off", "debug", "info", "warn", "error"}
 		now := log_level_name(state.log_enabled, state.log_level)
@@ -391,7 +407,7 @@ palette_preview :: proc(state: ^App_State) {
 	case .Left_Width:
 		p.previewing = true
 		state.left_width = e.value
-	case .Root, .Colors, .Status_View, .Pull_Strategy, .Log_Level, .Shortcuts, .Shortcut:
+	case .Root, .Colors, .Status_View, .Pull_Strategy, .Log_Level, .Auto_Refresh, .Shortcuts, .Shortcut:
 	}
 }
 
@@ -469,6 +485,11 @@ palette_choose :: proc(state: ^App_State, entry: Palette_Entry) {
 		name := pull_strategy_name(state.pull_strategy)
 		palette_close(state)
 		palette_save(state, {{name = "pull_strategy", value = name}}, fmt.tprintf("Pull strategy: %s", name))
+	case .Auto_Refresh:
+		state.auto_refresh = entry.value == 1
+		name := "true" if state.auto_refresh else "false"
+		palette_close(state)
+		palette_save(state, {{name = "auto_refresh", value = name}}, fmt.tprintf("Auto refresh: %s", "on" if state.auto_refresh else "off"))
 	case .Log_Level:
 		levels := [?]string{"off", "debug", "info", "warn", "error"}
 		name := levels[entry.value]
@@ -588,6 +609,7 @@ palette_title :: proc(p: ^Palette, state: ^App_State) -> string {
 	case .Left_Width: return " Command Palette › Left column width "
 	case .Pull_Strategy: return " Command Palette › Pull strategy "
 	case .Log_Level: return " Command Palette › Log level "
+	case .Auto_Refresh: return " Command Palette › Auto refresh "
 	case .Shortcuts: return " Command Palette › Keyboard shortcuts "
 	case .Shortcut: return fmt.tprintf(" Command Palette › Shortcuts › %s ", KEY_INFO[p.target].name)
 	}

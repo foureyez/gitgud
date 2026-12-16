@@ -48,6 +48,8 @@ test_theme_find :: proc(t: ^testing.T) {
 		{"tokyo night", "tokyo-night"},
 		{"catppuccin", "catppuccin-mocha"}, // short aliases
 		{"gruvbox", "gruvbox-dark"},
+		{"gruvbox-hard", "gruvbox-dark-hard"},
+		{"Gruvbox_Light_Hard", "gruvbox-light-hard"},
 		{"solarized", "solarized-dark"},
 		{"tokyonight", "tokyo-night"},
 		{"onedark", "one-dark"},
@@ -248,7 +250,7 @@ test_readme_config_examples :: proc(t: ^testing.T) {
 		if info.name == "" { continue }
 		testing.expectf(t, strings.contains(readme, fmt.tprintf("| `%s` |", info.name)), "action %s missing from the README table", info.name)
 	}
-	for setting in ([]string{"theme", "colors", "status_view", "left_width", "pull_strategy", "log_level", "log_max_size"}) {
+	for setting in ([]string{"theme", "colors", "status_view", "left_width", "pull_strategy", "auto_refresh", "log_level", "log_max_size"}) {
 		testing.expectf(t, strings.contains(readme, fmt.tprintf("| `%s` |", setting)), "setting %s missing from the README", setting)
 	}
 	for theme in THEMES { testing.expectf(t, strings.contains(readme, theme.name), "theme %s missing from the README", theme.name) }

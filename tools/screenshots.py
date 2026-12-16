@@ -9,7 +9,7 @@ Nothing is mocked: every image is what the app really draws.
     bash build.sh release
     /tmp/shotenv/bin/python tools/screenshots.py                 # everything
     /tmp/shotenv/bin/python tools/screenshots.py --only overview,palette
-    /tmp/shotenv/bin/python tools/screenshots.py --themes nord,dracula
+    /tmp/shotenv/bin/python tools/screenshots.py --only none --themes nord,dracula
 
 The pictures are written to docs/screenshots/. The renderer needs a monospace font
 with box-drawing characters; it uses Menlo (macOS) and falls back to DejaVu Sans Mono
@@ -262,6 +262,20 @@ def make_demo(root):
     git(work, "branch", "-q", "-D", "release/0.0.1")
     git(work, "fetch", "-q", "origin")
 
+    # Someone else pushes to main, and we commit locally on main and on the feature branch:
+    # main ends up one commit ahead and one behind, the feature branch one ahead.
+    other = os.path.join(root, "other")
+    git(root, "clone", "-q", remote, other)
+    write(other, "CHANGELOG.md", lines("# Changelog", "", "## 0.0.1-preview", "- first preview"))
+    git(other, "add", "-A")
+    git(other, "commit", "-q", "-m", "Update the changelog", when=now - 1 * h)
+    git(other, "push", "-q", "origin", "main")
+    git(work, "fetch", "-q", "origin")
+    commit("Show the palette key in the hint bar", 0.5, {"src/app/keys.odin": lines("package app", "", "HINT_GROUPS := []Hint_Group {", "\t{{.Quit}, \"quit\", \"\"},", "\t{{.Palette}, \"palette\", \"\"},", "}")})
+    git(work, "checkout", "-q", "feature/command-palette")
+    commit("Polish the palette footer", 0.3, {"src/app/palette.odin": lines("package app", "", "Palette :: struct {", "\tquery:  tui.Text_Edit,", "\tpage:   Palette_Page,", "\tnotice: string,", "}")})
+    git(work, "checkout", "-q", "main")
+
     # Two stashes.
     write(work, "docs/notes.md", "scratch\n")
     write(work, "src/app/views.odin", lines("package app", "", "stash_suffix :: proc(n: int) -> string {", "\treturn fmt.tprintf(\" · %d\", n)", "}"))
@@ -277,6 +291,7 @@ def make_demo(root):
                                               "\tif is_mutation(job.kind) {", "\t\tif state.mutating != .None { return false }", "\t\tstate.mutating = job.kind", "\t}",
                                               "\tspawn(job)", "\treturn true", "}"))
     git(work, "add", "src/tui/buffer.odin")  # staged
+    write(work, "src/tui/buffer.odin", BUFFER.replace("char:  rune,", "char:  rune,\n\t_:     u16,") + lines("", "// unstaged: documented the id table"))  # ... and edited again: staged AND unstaged
     git(work, "mv", "docs/architecture.md", "docs/ARCHITECTURE.md")  # a staged rename
     write(work, "docs/notes.md", "ideas: theme previews, per-repo config\n")  # untracked
     write(work, "docs/roadmap.md", "# Roadmap\n")  # untracked
@@ -507,13 +522,13 @@ class Context:
         self.args, self.work, self.tmp = args, work, tmp
         self.renderer = Renderer(args.size, args.font)
 
-    def session(self, theme="default", rows=32, cols=120, extra_config=""):
+    def session(self, theme="default", rows=32, cols=120, extra_config="", cwd=None):
         home = tempfile.mkdtemp(dir=self.tmp)
         cfgdir = os.path.join(home, ".config", "gitgud")
         os.makedirs(cfgdir)
         with open(os.path.join(cfgdir, "config"), "w") as f:
             f.write(f"theme = {theme}\ncolors = truecolor\n{extra_config}")
-        s = Session(self.args.binary, self.work, home, rows, cols)
+        s = Session(self.args.binary, cwd or self.work, home, rows, cols)
         s.settle(1.6)
         return s
 
@@ -530,7 +545,8 @@ def select_status_row(s, needle, tries=14):
     """Move the Status selection down until the highlighted row contains `needle`."""
     for _ in range(tries):
         for line in s.screen.display[2:16]:
-            if "▶" in line and needle in line:
+            left = line[:s.cols // 3]  # only the Status pane: the diff next to it may mention the same name
+            if "▶" in left and needle in left:
                 return True
         s.send("j", 0.15)
     return False
@@ -546,9 +562,12 @@ def scene_overview(ctx, theme="default", name=None):
 
 def scene_branches(ctx):
     s = ctx.session(rows=36)
-    s.send("2")  # Branches pane
-    s.send("]")  # Remote tab
-    s.send("j")
+    s.send("2")  # Branches pane, Local tab: ↑ / ↓ show how far each branch is from its upstream
+    for _ in range(4):
+        if any("▶" in line and "feature" in line for line in s.screen.display[2:30]):
+            break
+        s.send("k", 0.2)
+    s.settle(0.5)
     ctx.save(s, "branches")
     s.close()
 
@@ -562,6 +581,65 @@ def scene_commit_form(ctx):
     s.send("\x1b\r", 0.2)
     s.send("A second keypress now reports \"Busy\" instead of racing.", 0.6)
     ctx.save(s, "commit-form")
+    s.close()
+
+
+def scene_discard(ctx):
+    s = ctx.session(rows=36)
+    for _ in range(14):  # select the src/ folder row
+        if any("▶" in line and "src/" in line for line in s.screen.display[2:16]):
+            break
+        s.send("j", 0.15)
+    s.send("d", 0.7)
+    ctx.save(s, "discard")
+    s.close()
+
+
+def scene_staged_unstaged(ctx):
+    s = ctx.session(rows=36)
+    select_status_row(s, "buffer.odin")
+    s.settle(0.6)
+    ctx.save(s, "staged-unstaged")
+    s.close()
+
+
+def scene_filter(ctx):
+    s = ctx.session(rows=36)
+    s.send("/", 0.4)
+    s.send("app", 0.7)
+    ctx.save(s, "filter")
+    s.close()
+
+
+def scene_new_branch(ctx):
+    s = ctx.session(rows=36)
+    s.send("2", 0.4)
+    s.send("n", 0.6)
+    s.send("feature/stash-commands", 0.5)
+    ctx.save(s, "new-branch")
+    s.close()
+
+
+def scene_amend(ctx):
+    s = ctx.session(rows=36)
+    s.send("A", 1.0)
+    ctx.save(s, "amend")
+    s.close()
+
+
+def scene_stash_drop(ctx):
+    s = ctx.session(rows=36)
+    s.send("4", 0.5)
+    s.send("d", 0.7)
+    ctx.save(s, "stash-drop")
+    s.close()
+
+
+def scene_not_a_repo(ctx):
+    empty = "/tmp/notes"  # a short, neutral path for the picture
+    os.makedirs(empty, exist_ok=True)
+    s = ctx.session(rows=28, cwd=empty)
+    ctx.save(s, "not-a-repo")
     s.close()
 
 
@@ -635,6 +713,13 @@ SCENES = {
     "overview": scene_overview,
     "branches": scene_branches,
     "commit-form": scene_commit_form,
+    "discard": scene_discard,
+    "staged-unstaged": scene_staged_unstaged,
+    "filter": scene_filter,
+    "new-branch": scene_new_branch,
+    "amend": scene_amend,
+    "stash-drop": scene_stash_drop,
+    "not-a-repo": scene_not_a_repo,
     "zoom": scene_zoom,
     "maximized": scene_maximized,
     "help": scene_help,
@@ -649,7 +734,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--binary", default=os.path.join(ROOT, "build", "gitgud"))
     ap.add_argument("--out", default=os.path.join(ROOT, "docs", "screenshots"))
-    ap.add_argument("--only", help="comma-separated scene names (default: all); one of: " + ", ".join(SCENES))
+    ap.add_argument("--only", help="comma-separated scene names (default: all, or 'none' for only the themes); one of: " + ", ".join(SCENES))
     ap.add_argument("--themes", help="comma-separated theme names, or 'all' (default: all unless --only is given)")
     ap.add_argument("--size", type=int, default=15, help="font size in pixels")
     ap.add_argument("--font", help="monospace font file to use instead of the default")
@@ -664,7 +749,7 @@ def main():
         work = make_demo(tmp)
         ctx = Context(args, work, tmp)
 
-        scenes = args.only.split(",") if args.only else list(SCENES)
+        scenes = [] if args.only == "none" else (args.only.split(",") if args.only else list(SCENES))
         for name in scenes:
             if name not in SCENES:
                 sys.exit(f"unknown scene {name!r}; choose from: {', '.join(SCENES)}")

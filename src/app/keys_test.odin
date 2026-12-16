@@ -67,7 +67,9 @@ test_key_display :: proc(t: ^testing.T) {
 	for info in KEY_INFO {
 		if info.name == "" { continue }
 		keys, ok := keys_parse_list(info.keys, context.temp_allocator)
-		testing.expect(t, ok && len(keys) > 0, info.name)
+		testing.expect(t, ok, info.name)
+		// Commands reached through another key (or only from the palette) have no default key.
+		if info.keys != "" { testing.expect(t, len(keys) > 0, info.name) }
 	}
 }
 
@@ -151,7 +153,9 @@ test_keymap_overrides :: proc(t: ^testing.T) {
 	has_unknown := false
 	for w in cfg.warnings { has_unknown ||= strings.contains(w, "key.bogus") }
 	testing.expect(t, has_unknown)
-	testing.expect_value(t, len(km.warnings), 2) // the p clash and the invalid key.quit list
+	// Three notes: the p clash (pull), the n clash (the user's `down` takes branch_new's default), and the invalid key.quit list.
+	testing.expect_value(t, len(km.warnings), 3)
+	testing.expect_value(t, len(km.keys[.Branch_New]), 0)
 }
 
 @(test)
@@ -385,7 +389,7 @@ test_global_actions :: proc(t: ^testing.T) {
 	testing.expect(t, !action_available(&state, .Activate)) // commits have no primary action yet
 	testing.expect(t, action_available(&state, .Focus_Out))
 	set_focus(&state, .Stash)
-	testing.expect(t, !action_available(&state, .Activate))
+	testing.expect(t, action_available(&state, .Activate)) // Space applies the selected stash
 	testing.expect(t, !action_available(&state, .Focus_Out))
 	apply_action(&state, .Focus_In)
 	testing.expect_value(t, context_pane(&state), Panel.Stash)

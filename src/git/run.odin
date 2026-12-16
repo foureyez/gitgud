@@ -77,3 +77,27 @@ repo_root :: proc(dir := "", allocator := context.allocator) -> (root: string, e
 	if !res.ok { return "", strings.clone(strings.trim_space(res.stderr), allocator) }
 	return strings.clone(strings.trim_space(res.stdout), allocator), ""
 }
+
+// repo_paths returns the repository's top-level directory and its absolute git
+// directory (".git", or the real one for worktrees and submodules) in one call.
+repo_paths :: proc(dir := "", allocator := context.allocator) -> (root, git_dir: string, err: string) {
+	res := run({"rev-parse", "--show-toplevel", "--absolute-git-dir"}, dir, allocator)
+	defer run_result_free(&res, allocator)
+	if !res.ok {
+		// git older than 2.13 has no --absolute-git-dir: the top level is enough to go on.
+		r, rerr := repo_root(dir, allocator)
+		if rerr != "" { return "", "", rerr }
+		return r, strings.concatenate({r, "/.git"}, allocator), ""
+	}
+	lines := strings.split_lines(strings.trim_space(res.stdout), context.temp_allocator)
+	if len(lines) < 2 { return "", "", strings.clone("unexpected output from git rev-parse", allocator) }
+	return strings.clone(strings.trim_space(lines[0]), allocator), strings.clone(strings.trim_space(lines[1]), allocator), ""
+}
+
+// init_repo runs `git init` in `dir` ("" = the current directory).
+init_repo :: proc(dir := "", allocator := context.allocator) -> (err: string) {
+	res := run({"init", "-q"}, dir, allocator)
+	defer run_result_free(&res, allocator)
+	if !res.ok { return strings.clone(strings.trim_space(res.stderr), allocator) }
+	return ""
+}

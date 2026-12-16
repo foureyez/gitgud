@@ -17,6 +17,23 @@ Task_Kind :: enum int {
 	Commit, // commit the staged changes
 	Push, // push the checked-out branch
 	Pull, // pull the checked-out branch
+	Discard, // throw away the changes of some files (restore, remove, delete untracked)
+	Init, // `git init` in the current folder (when it is not a repository)
+	Stash, // apply, pop or drop a stash
+	Branch, // create a branch, delete a branch / tag / remote branch
+	Fetch, // git fetch --all --prune
+	Last_Message, // read the last commit's message (to amend it)
+	Copy, // put text on the clipboard
+}
+
+// Branch_Mode selects what a Branch job does. path = the name, ref = the start
+// point (Create) or the remote (Delete_Remote).
+Branch_Mode :: enum {
+	Create, // new local branch at `ref` ("" = HEAD), then switch to it
+	Delete, // local branch, refusing one that is not fully merged
+	Force_Delete, // local branch, even if its commits are not merged
+	Delete_Tag, // local tag
+	Delete_Remote, // branch on a remote (git push <remote> --delete)
 }
 
 // Checkout_Mode selects how a Checkout job moves HEAD.
@@ -44,6 +61,11 @@ Job :: struct {
 	subject:   string, // Commit
 	body:      string, // Commit: optional description
 	strategy:  git.Pull_Strategy, // Pull
+	limit:     int, // List (Commits): how many commits to load
+	stash_op:  git.Stash_Op, // Stash: what to do with the stash whose commit is `ref`
+	branch_mode: Branch_Mode, // Branch
+	amend:     bool, // Commit: replace the last commit instead of adding one
+	plan:      git.Discard_Plan, // Discard: what to do to which paths (owned strings)
 	styles:    Styles, // a copy of the active styles: workers never read the global S
 	style_gen: int, // style_generation when the job was created
 }
@@ -69,13 +91,16 @@ Result :: struct {
 	seq:     int,
 	style_gen: int, // Detail: the style_generation its colours came from
 	key:     string,
+	aux:     string, // Root: the git directory
+	stash_op: git.Stash_Op, // Stash: which operation this result is for
+	branch_mode: Branch_Mode, // Branch: which operation this result is for
+	amend:   bool, // Commit: it replaced the last commit
 	text:    string, // Root: the repository directory
 	err:     string, // non-empty when the job failed
 	payload: Payload,
 }
 
 MAX_DETAIL_BYTES :: 16 << 20 // diffs beyond this are truncated for display
-LOG_LIMIT :: 300
 
 // job_clone returns a copy of job that owns its strings; free with job_free.
 job_clone :: proc(job: Job) -> Job {
@@ -83,6 +108,7 @@ job_clone :: proc(job: Job) -> Job {
 	j.dir = strings.clone(job.dir)
 	j.key = strings.clone(job.key)
 	j.path = strings.clone(job.path)
+	j.plan = {clone_strings(job.plan.restore), clone_strings(job.plan.remove), clone_strings(job.plan.clean), job.plan.skipped}
 	if len(job.extra_paths) > 0 {
 		j.extra_paths = make([]string, len(job.extra_paths))
 		for p, i in job.extra_paths { j.extra_paths[i] = strings.clone(p) }
@@ -94,10 +120,27 @@ job_clone :: proc(job: Job) -> Job {
 	return j
 }
 
+@(private = "file")
+clone_strings :: proc(list: []string) -> []string {
+	if len(list) == 0 { return nil }
+	out := make([]string, len(list))
+	for s, i in list { out[i] = strings.clone(s) }
+	return out
+}
+
+@(private = "file")
+free_strings :: proc(list: []string) {
+	for s in list { delete(s) }
+	delete(list)
+}
+
 job_free :: proc(j: ^Job) {
 	delete(j.dir)
 	delete(j.key)
 	delete(j.path)
+	free_strings(j.plan.restore)
+	free_strings(j.plan.remove)
+	free_strings(j.plan.clean)
 	for p in j.extra_paths { delete(p) }
 	delete(j.extra_paths)
 	delete(j.orig_path)
@@ -107,11 +150,22 @@ job_free :: proc(j: ^Job) {
 	j^ = {}
 }
 
+@(private = "file")
+stash_past :: proc(op: git.Stash_Op) -> string {
+	switch op {
+	case .Apply: return "Applied"
+	case .Pop: return "Popped"
+	case .Drop: return "Dropped"
+	}
+	return "Done:"
+}
+
 // result_discard frees a result that will not be applied (used at shutdown).
 result_discard :: proc(res: ^Result) {
 	free_payload(&res.payload)
 	delete(res.key)
 	delete(res.text)
+	delete(res.aux)
 	delete(res.err)
 	free(res)
 }
@@ -135,12 +189,13 @@ job_worker :: proc(data: rawptr) -> rawptr {
 
 	res := new(Result)
 	res.kind, res.view, res.seq, res.style_gen = j.kind, j.view, j.seq, j.style_gen
+	res.stash_op, res.branch_mode, res.amend = j.stash_op, j.branch_mode, j.amend
 	res.key = strings.clone(j.key)
 
 	switch j.kind {
 	case .None:
 	case .Root:
-		res.text, res.err = git.repo_root("")
+		res.text, res.aux, res.err = git.repo_paths("")
 	case .List:
 		load_list(j, res)
 	case .Detail:
@@ -151,6 +206,32 @@ job_worker :: proc(data: rawptr) -> rawptr {
 		append(&paths, j.path)
 		append(&paths, ..j.extra_paths)
 		res.err = git.stage_paths(paths[:], j.unstage, j.dir)
+	case .Init:
+		res.err = git.init_repo(j.dir)
+	case .Fetch:
+		res.err = git.fetch_all(j.dir)
+		if res.err == "" { res.text = fmt.aprintf("Fetched all remotes") }
+	case .Branch:
+		switch j.branch_mode {
+		case .Create:
+			res.err = git.branch_create(j.path, j.ref, j.dir)
+			res.text = fmt.aprintf("Created branch '%s' and switched to it", j.path)
+		case .Delete, .Force_Delete:
+			res.err = git.branch_delete(j.path, j.branch_mode == .Force_Delete, j.dir)
+			res.text = fmt.aprintf("Deleted branch '%s'", j.path)
+		case .Delete_Tag:
+			res.err = git.tag_delete(j.path, j.dir)
+			res.text = fmt.aprintf("Deleted tag '%s'", j.path)
+		case .Delete_Remote:
+			res.err = git.remote_branch_delete(j.ref, j.path, j.dir)
+			res.text = fmt.aprintf("Deleted '%s' on %s", j.path, j.ref)
+		}
+	case .Stash:
+		res.err = git.stash_run(j.stash_op, j.ref, j.dir)
+		if res.err == "" { res.text = fmt.aprintf("%s stash: %s", stash_past(j.stash_op), j.key) }
+	case .Discard:
+		res.err = git.discard_apply(j.plan, j.dir)
+		if res.err == "" { n := git.discard_plan_len(j.plan); res.text = fmt.aprintf("Discarded changes to %d %s", n, "file" if n == 1 else "files") }
 	case .Checkout:
 		switch j.mode {
 		case .Switch:
@@ -164,7 +245,15 @@ job_worker :: proc(data: rawptr) -> rawptr {
 			res.text = fmt.aprintf("Created '%s' tracking '%s'", j.path, j.ref)
 		}
 	case .Commit:
-		res.text, res.err = git.commit(j.subject, j.body, j.dir)
+		res.text, res.err = git.commit(j.subject, j.body, j.dir, amend = j.amend)
+	case .Last_Message:
+		res.text, res.err = git.last_message(j.dir)
+	case .Copy:
+		// A local clipboard tool when there is one; otherwise hand the text back so the UI thread sends it to the terminal (OSC 52).
+		if clipboard_copy(j.ref) { res.text = fmt.aprintf("Copied %s", j.key) } else {
+			res.aux = strings.clone(j.ref)
+			res.text = fmt.aprintf("Copied %s (sent to the terminal)", j.key)
+		}
 	case .Push:
 		res.text, res.err = git.push_current(j.dir)
 	case .Pull:
@@ -189,7 +278,7 @@ load_list :: proc(j: ^Job, res: ^Result) {
 		r, err := git.refs_load(.Tag, j.dir)
 		res.payload, res.err = r, err
 	case .Commits:
-		l, err := git.log_load(LOG_LIMIT, j.ref, j.dir)
+		l, err := git.log_load(j.limit if j.limit > 0 else COMMITS_PAGE, j.ref, j.dir)
 		res.payload, res.err = l, err
 	case .Stashes:
 		s, err := git.stash_load(j.dir)

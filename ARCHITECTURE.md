@@ -395,6 +395,44 @@ pull strategy, log level) or the shortcut editor. Matching shows entries whose l
   and `palette` can never end up without a key. After each change the keymap is rebuilt from
   `key_override` (a mirror of the config's `key.*` values), so hints and the `?` popup follow at once.
 
+### Contextual keys and the lists' behaviour
+
+- **`Space`, `d` and `y` follow the list you are looking at** (`context_pane`): `Space` stages (Status), applies
+  (Stash) or checks out (Branches); `d` ("delete") discards (Status), drops a stash (Stash) or deletes a branch / tag /
+  remote branch (Branches); `y` copies the hash / name / path. Each also exists as an explicit action
+  (`discard`, `stash_drop`, `branch_delete`, ...) with no default key, so the palette can name exactly one operation.
+  Destructive questions are *strict* (`Modal.strict`): only `y` confirms, Enter does not.
+- **Stashes are addressed by commit.** `stash@{N}` is a position that shifts; `git.stash_run` first resolves the
+  stash's hash to its current position, and refuses if it is gone.
+- **Row filtering is a post-pass.** `rebuild_rows` builds the rows from the source as before, then `apply_filter`
+  drops the rows that do not contain `View.filter`, keeping `View.src` / `folders` consistent (so selection, details and
+  actions work on the filtered list). In the Status tree it opens the folders above a match.
+- **History paging.** `View.limit` is how many commits were requested; `commits_want_more` asks for the next
+  `COMMITS_PAGE` when the selection nears the end, until a load returns fewer than asked (`View.exhausted`).
+- **Diffs of changed files** come from `git.diff_source_for(entry)`: staged, unstaged, or both under two headings
+  (`DIFF_HEADING`, coloured as headers), so a file with both kinds of change shows what the commit will contain.
+- **Text from the repository is displayed through `printable`**: control characters become visible symbols, so a
+  hostile file or branch name cannot send escape sequences to the terminal.
+
+### Staying in sync with the outside world
+
+`app/watch.odin` compares the modification times of a few files in the git directory (`index`, `HEAD`, `logs/HEAD`,
+`FETCH_HEAD`, `refs/stash`, the refs directories ...) once per `WATCH_INTERVAL_MS`, and the terminal's focus-in event
+(mode 1004, parsed into `tui.Focus_Event`) triggers a reload too; there is no thread and no per-OS watcher API. The main loop
+waits in `poll_event` with that timeout and repaints only when something changed (`watch_poll` / an event), so an idle app
+still writes no bytes. A result of our own mutation re-reads the stamp so it does not look like an outside change.
+`Root` resolves the real git directory with `git rev-parse --absolute-git-dir` (worktrees and submodules differ from
+`<root>/.git`).
+
+When the repository cannot be opened, `repo_failure_lines` explains it in the Status pane (not a repository /
+git missing / other) and offers `git init`; the other lists say "No repository".
+
+### Clipboard
+
+`y` copies through the platform tool (`pbcopy`, `clip`, `wl-copy`, `xclip`, `xsel`) on a worker thread. Over ssh, or when
+no tool works, the worker hands the text back and the UI thread sends an OSC 52 sequence (`tui.write_raw`) between frames:
+a clipboard tool over ssh would fill the *remote* machine's clipboard.
+
 ### Concurrency rules
 
 - **Workers are joined, never detached.** `tui.run_task` keeps every worker thread in a pool

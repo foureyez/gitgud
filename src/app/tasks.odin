@@ -44,6 +44,8 @@ Job :: struct {
 	subject:   string, // Commit
 	body:      string, // Commit: optional description
 	strategy:  git.Pull_Strategy, // Pull
+	styles:    Styles, // a copy of the active styles: workers never read the global S
+	style_gen: int, // style_generation when the job was created
 }
 
 // Detail is a finished, indexed detail view built off the UI thread.
@@ -65,6 +67,7 @@ Result :: struct {
 	kind:    Task_Kind,
 	view:    View_Id,
 	seq:     int,
+	style_gen: int, // Detail: the style_generation its colours came from
 	key:     string,
 	text:    string, // Root: the repository directory
 	err:     string, // non-empty when the job failed
@@ -118,6 +121,7 @@ result_discard :: proc(res: ^Result) {
 spawn :: proc(job: Job) {
 	j := new(Job)
 	j^ = job_clone(job)
+	j.styles, j.style_gen = S, style_generation // read here, on the UI thread, which is the only one that writes S
 	tui.run_task(int(job.kind), j, job_worker)
 }
 
@@ -130,7 +134,7 @@ job_worker :: proc(data: rawptr) -> rawptr {
 	}
 
 	res := new(Result)
-	res.kind, res.view, res.seq = j.kind, j.view, j.seq
+	res.kind, res.view, res.seq, res.style_gen = j.kind, j.view, j.seq, j.style_gen
 	res.key = strings.clone(j.key)
 
 	switch j.kind {
@@ -200,7 +204,7 @@ load_detail :: proc(j: ^Job, res: ^Result) {
 		text = err // show the git error where the diff would be
 	}
 	shown := text[:min(len(text), MAX_DETAIL_BYTES)]
-	spans := colorize_diff(shown)
+	spans := colorize_diff(shown, &j.styles)
 	defer delete(spans)
 	res.payload = Detail{text = text, lines = tui.paragraph_index(spans)}
 }

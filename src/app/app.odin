@@ -77,6 +77,7 @@ run :: proc() {
 			}
 			ev = tui.poll_event(&term, 0)
 		}
+		settings_flush(&app_state, &term) // a theme / colour change from the palette
 		app_tick(&app_state) // start loads the new state calls for (coalesced per burst)
 	}
 }

@@ -8,11 +8,74 @@ The speed goals come from [gitui](https://github.com/gitui-org/gitui).
 
 ## Contents
 
+- [Screenshots](#screenshots)
 - [Installation](#installation)
 - [Getting Started](#getting-started)
 - [Configuration](#configuration)
 - [Development](#development)
 - [Roadmap](#roadmap) · [Inspiration](#inspiration)
+
+## Screenshots
+
+<p align="center">
+  <img src="docs/screenshots/overview.png" alt="gitgud: changed files, branches, commits and stashes on the left, the diff of the selected file on the right" width="900">
+</p>
+
+Everything is one screen: your **Status**, **Branches** (Local / Remote / Tags), **Commits** and **Stash** on the
+left, and the diff of whatever is selected on the right.
+
+### Command palette
+
+Press `Ctrl+P` to run any command or change any setting (theme, colours, layout, pull strategy,
+shortcuts) without leaving gitgud. Changes apply immediately and are saved to your config file.
+
+<table>
+<tr>
+<td width="50%"><a href="docs/screenshots/palette.png"><img src="docs/screenshots/palette.png" alt="The command palette listing settings and commands"></a><br><sub>Every command and setting, filtered as you type.</sub></td>
+<td width="50%"><a href="docs/screenshots/palette-themes.png"><img src="docs/screenshots/palette-themes.png" alt="The theme page of the palette previewing a light theme"></a><br><sub>Themes preview live as you move through them.</sub></td>
+</tr>
+<tr>
+<td width="50%"><a href="docs/screenshots/palette-shortcuts.png"><img src="docs/screenshots/palette-shortcuts.png" alt="The keyboard shortcuts page of the palette"></a><br><sub>Find a shortcut, then press the key you want.</sub></td>
+<td width="50%"><a href="docs/screenshots/palette-capture.png"><img src="docs/screenshots/palette-capture.png" alt="The palette waiting for a new key"></a><br><sub>The next key you press becomes the shortcut.</sub></td>
+</tr>
+</table>
+
+### Themes
+
+20 built-in themes, chosen with `theme = <name>` or from the palette. A few of them:
+
+<table>
+<tr><td align="center"><a href="docs/screenshots/themes/catppuccin-mocha.png"><img src="docs/screenshots/themes/catppuccin-mocha.png" width="330" alt="gitgud with the catppuccin-mocha theme"></a><br><sub><code>catppuccin-mocha</code></sub></td><td align="center"><a href="docs/screenshots/themes/dracula.png"><img src="docs/screenshots/themes/dracula.png" width="330" alt="gitgud with the dracula theme"></a><br><sub><code>dracula</code></sub></td><td align="center"><a href="docs/screenshots/themes/gruvbox-dark.png"><img src="docs/screenshots/themes/gruvbox-dark.png" width="330" alt="gitgud with the gruvbox-dark theme"></a><br><sub><code>gruvbox-dark</code></sub></td></tr>
+<tr><td align="center"><a href="docs/screenshots/themes/tokyo-night.png"><img src="docs/screenshots/themes/tokyo-night.png" width="330" alt="gitgud with the tokyo-night theme"></a><br><sub><code>tokyo-night</code></sub></td><td align="center"><a href="docs/screenshots/themes/nord.png"><img src="docs/screenshots/themes/nord.png" width="330" alt="gitgud with the nord theme"></a><br><sub><code>nord</code></sub></td><td align="center"><a href="docs/screenshots/themes/solarized-light.png"><img src="docs/screenshots/themes/solarized-light.png" width="330" alt="gitgud with the solarized-light theme"></a><br><sub><code>solarized-light</code></sub></td></tr>
+</table>
+
+<details>
+<summary>All 20 themes</summary>
+
+<table>
+<tr><td align="center"><a href="docs/screenshots/themes/default.png"><img src="docs/screenshots/themes/default.png" width="240" alt="gitgud with the default theme"></a><br><sub><code>default</code></sub></td><td align="center"><a href="docs/screenshots/themes/catppuccin-mocha.png"><img src="docs/screenshots/themes/catppuccin-mocha.png" width="240" alt="gitgud with the catppuccin-mocha theme"></a><br><sub><code>catppuccin-mocha</code></sub></td><td align="center"><a href="docs/screenshots/themes/catppuccin-macchiato.png"><img src="docs/screenshots/themes/catppuccin-macchiato.png" width="240" alt="gitgud with the catppuccin-macchiato theme"></a><br><sub><code>catppuccin-macchiato</code></sub></td><td align="center"><a href="docs/screenshots/themes/catppuccin-frappe.png"><img src="docs/screenshots/themes/catppuccin-frappe.png" width="240" alt="gitgud with the catppuccin-frappe theme"></a><br><sub><code>catppuccin-frappe</code></sub></td></tr>
+<tr><td align="center"><a href="docs/screenshots/themes/catppuccin-latte.png"><img src="docs/screenshots/themes/catppuccin-latte.png" width="240" alt="gitgud with the catppuccin-latte theme"></a><br><sub><code>catppuccin-latte</code></sub></td><td align="center"><a href="docs/screenshots/themes/dracula.png"><img src="docs/screenshots/themes/dracula.png" width="240" alt="gitgud with the dracula theme"></a><br><sub><code>dracula</code></sub></td><td align="center"><a href="docs/screenshots/themes/nord.png"><img src="docs/screenshots/themes/nord.png" width="240" alt="gitgud with the nord theme"></a><br><sub><code>nord</code></sub></td><td align="center"><a href="docs/screenshots/themes/gruvbox-dark.png"><img src="docs/screenshots/themes/gruvbox-dark.png" width="240" alt="gitgud with the gruvbox-dark theme"></a><br><sub><code>gruvbox-dark</code></sub></td></tr>
+<tr><td align="center"><a href="docs/screenshots/themes/gruvbox-light.png"><img src="docs/screenshots/themes/gruvbox-light.png" width="240" alt="gitgud with the gruvbox-light theme"></a><br><sub><code>gruvbox-light</code></sub></td><td align="center"><a href="docs/screenshots/themes/tokyo-night.png"><img src="docs/screenshots/themes/tokyo-night.png" width="240" alt="gitgud with the tokyo-night theme"></a><br><sub><code>tokyo-night</code></sub></td><td align="center"><a href="docs/screenshots/themes/solarized-dark.png"><img src="docs/screenshots/themes/solarized-dark.png" width="240" alt="gitgud with the solarized-dark theme"></a><br><sub><code>solarized-dark</code></sub></td><td align="center"><a href="docs/screenshots/themes/solarized-light.png"><img src="docs/screenshots/themes/solarized-light.png" width="240" alt="gitgud with the solarized-light theme"></a><br><sub><code>solarized-light</code></sub></td></tr>
+<tr><td align="center"><a href="docs/screenshots/themes/one-dark.png"><img src="docs/screenshots/themes/one-dark.png" width="240" alt="gitgud with the one-dark theme"></a><br><sub><code>one-dark</code></sub></td><td align="center"><a href="docs/screenshots/themes/monokai.png"><img src="docs/screenshots/themes/monokai.png" width="240" alt="gitgud with the monokai theme"></a><br><sub><code>monokai</code></sub></td><td align="center"><a href="docs/screenshots/themes/rose-pine.png"><img src="docs/screenshots/themes/rose-pine.png" width="240" alt="gitgud with the rose-pine theme"></a><br><sub><code>rose-pine</code></sub></td><td align="center"><a href="docs/screenshots/themes/rose-pine-moon.png"><img src="docs/screenshots/themes/rose-pine-moon.png" width="240" alt="gitgud with the rose-pine-moon theme"></a><br><sub><code>rose-pine-moon</code></sub></td></tr>
+<tr><td align="center"><a href="docs/screenshots/themes/rose-pine-dawn.png"><img src="docs/screenshots/themes/rose-pine-dawn.png" width="240" alt="gitgud with the rose-pine-dawn theme"></a><br><sub><code>rose-pine-dawn</code></sub></td><td align="center"><a href="docs/screenshots/themes/kanagawa.png"><img src="docs/screenshots/themes/kanagawa.png" width="240" alt="gitgud with the kanagawa theme"></a><br><sub><code>kanagawa</code></sub></td><td align="center"><a href="docs/screenshots/themes/everforest-dark.png"><img src="docs/screenshots/themes/everforest-dark.png" width="240" alt="gitgud with the everforest-dark theme"></a><br><sub><code>everforest-dark</code></sub></td><td align="center"><a href="docs/screenshots/themes/everforest-light.png"><img src="docs/screenshots/themes/everforest-light.png" width="240" alt="gitgud with the everforest-light theme"></a><br><sub><code>everforest-light</code></sub></td></tr>
+</table>
+
+</details>
+
+### More
+
+<table>
+<tr>
+<td width="50%"><a href="docs/screenshots/branches.png"><img src="docs/screenshots/branches.png" alt="The Branches pane on its Remote tab"></a><br><sub>Branches with Local / Remote / Tags tabs; the Commits pane follows the selection.</sub></td>
+<td width="50%"><a href="docs/screenshots/commit-form.png"><img src="docs/screenshots/commit-form.png" alt="The commit form"></a><br><sub>The commit form: subject and description.</sub></td>
+</tr>
+<tr>
+<td width="50%"><a href="docs/screenshots/maximized.png"><img src="docs/screenshots/maximized.png" alt="The Commits list maximized"></a><br><sub><code>.</code> maximizes the focused list.</sub></td>
+<td width="50%"><a href="docs/screenshots/help.png"><img src="docs/screenshots/help.png" alt="The keybinding help popup"></a><br><sub><code>?</code> lists every key.</sub></td>
+</tr>
+</table>
+
+<sub>The pictures are generated from the real app by [`tools/screenshots.py`](tools/screenshots.py) (see [Development](#development)).</sub>
 
 ## Installation
 
@@ -41,17 +104,17 @@ Download the one for your system from the project's **Releases** page, then:
 
 ```bash
 # Linux / macOS
-tar -xzf gitgud-v0.1.0-macos-arm64.tar.gz
-sudo install -m 755 gitgud-v0.1.0-macos-arm64/gitgud /usr/local/bin/gitgud
+tar -xzf gitgud-v0.0.1-preview-macos-arm64.tar.gz
+sudo install -m 755 gitgud-v0.0.1-preview-macos-arm64/gitgud /usr/local/bin/gitgud
 # no root access? use ~/.local/bin (make sure it is on your PATH)
-mkdir -p ~/.local/bin && install -m 755 gitgud-v0.1.0-macos-arm64/gitgud ~/.local/bin/gitgud
+mkdir -p ~/.local/bin && install -m 755 gitgud-v0.0.1-preview-macos-arm64/gitgud ~/.local/bin/gitgud
 ```
 
 ```powershell
 # Windows (PowerShell): unzip, then put gitgud.exe in a folder on your PATH
-Expand-Archive gitgud-v0.1.0-windows-amd64.zip -DestinationPath .
+Expand-Archive gitgud-v0.0.1-preview-windows-amd64.zip -DestinationPath .
 New-Item -ItemType Directory -Force $env:USERPROFILE\bin | Out-Null
-Move-Item gitgud-v0.1.0-windows-amd64\gitgud.exe $env:USERPROFILE\bin\
+Move-Item gitgud-v0.0.1-preview-windows-amd64\gitgud.exe $env:USERPROFILE\bin\
 ```
 
 To verify the download, compare the checksum of the archive (`shasum -a 256 <archive>` on macOS,
@@ -75,7 +138,7 @@ sudo install -m 755 build/gitgud /usr/local/bin/gitgud     # optional: put it on
 
 `ODIN=/path/to/odin bash build.sh release` selects an Odin that is not on your `PATH`, and
 `GITGUD_VERSION=v1.2.3 bash build.sh release` sets the version shown in the status bar
-(local builds show `v0.1.0-dev`).
+(local builds show `v0.0.1-preview`).
 
 ### Check the installation
 
@@ -125,7 +188,7 @@ and restart. Quit with `q` (or `Ctrl+C`). Press `?` at any time for the list of 
 │┌  4 Stash · 3  ──────────────┐│                                                 ││
 ││▶ stash@{0} 2h   WIP on main…││                                                 ││
 │└─────────────────────────────┘└─────────────────────────────────────────────────┘│
-│ ? help  q quit  1-4 pane  j/k move  Enter open  Space stage  a stage  v0.1.0-dev │
+│ ? help  q quit  1-4 pane  j/k move  Enter open  Space stage  a stage  v0.0.1-preview │
 ╰──────────────────────────────────────────────────────────────────────────────────╯
 ```
 
@@ -163,6 +226,27 @@ start another while one is still running you get "Busy: still pushing, try again
 two commands racing on the index; reading (browsing, diffs) is never blocked. Quitting while a git
 command is still running waits for it to finish and says so, so an operation is never cut in half.
 
+### The command palette
+
+Press **`Ctrl+P`** anywhere. The palette lists the app's settings and commands; type to filter
+(`thm` finds "Settings: Theme"), `↑` `↓` to move, `Enter` to choose, `Esc` to go back.
+
+- **Run a command** without remembering its key: `Git: Push`, `View: Toggle the full-screen diff`, `Go to: Stash` ...
+  The key that runs it is shown on the right.
+- **Change a setting**: choose a *Settings* entry, then a value. The new value takes effect at once and is
+  written to your [config file](#where-the-config-file-lives).
+  - **Theme** previews live: move through the list and the whole app changes colour; `Enter` keeps one, `Esc` goes back.
+  - **Colours**, **Status view** (tree / flat), **Left column width** (also previewed live), **Pull strategy**
+    and **Log level** (applies on the next start).
+- **Edit keyboard shortcuts**: *Settings: Keyboard shortcuts* lists every action with its keys. Pick one, choose
+  *Change the shortcut…* (or *Add another shortcut…*), and **press the key you want**. If another action
+  already uses that key it moves to this one; the palette tells you which. *Reset to the default* and
+  *Remove all shortcuts* undo changes. `quit` and `palette` always keep a key, so you cannot lock yourself out.
+
+The palette edits your config file in place: comments, ordering and the settings you did not touch stay as
+they are. If the file cannot be written (a read-only config directory) you get a "Not saved" message and the
+change lasts only until you quit.
+
 ### Everyday tasks
 
 | I want to... | Do this |
@@ -176,7 +260,9 @@ command is still running waits for it to finish and says so, so an operation is 
 | Read a long diff | `z` makes the diff full screen; `Esc` or `z` goes back |
 | Get a big list | `.` maximizes the focused list; `Tab` / `1`–`4` switch lists while staying maximized |
 | Pick up changes made outside gitgud | `r` reloads every list (there is no file watcher yet) |
-| Change the look | Set `theme = ...` in the [config file](#configuration) |
+| Change the theme | `Ctrl+P`, `theme`, `Enter`, move to preview, `Enter` (or set `theme = ...` in the [config file](#configuration)) |
+| Rebind a key | `Ctrl+P`, `shortcuts`, pick the action, *Change the shortcut…*, press the new key |
+| Run a command without its key | `Ctrl+P`, type a few letters of its name |
 
 ### Moving around
 
@@ -189,6 +275,7 @@ command is still running waits for it to finish and says so, so an operation is 
 | `Space` | The action for the selection in the focused pane: stage in Status, check out in Branches |
 | `s` `o` | The same two actions, usable from any pane |
 | `c` `a` `P` `p` `[` `]` | Commit, stage all, push, pull, previous / next Branches tab: they work whichever pane has focus |
+| `Ctrl+P` | Command palette: run commands, change settings, edit shortcuts |
 | `?` | Show all keys. `q` quits |
 
 The mouse works too: click a pane or a row to focus it, click a tab name in the Branches title to switch
@@ -196,7 +283,9 @@ tabs, and scroll with the wheel. Every key above can be changed, see [Key bindin
 
 ## Configuration
 
-gitgud reads one plain-text file when it starts. Edit it, restart gitgud, and the changes apply.
+gitgud reads one plain-text file when it starts. You can edit it by hand (restart gitgud to apply) or change
+the common settings from inside the app with the [command palette](#the-command-palette) (`Ctrl+P`), which
+applies them immediately and writes the file for you. Both ways produce the same file.
 
 ### Where the config file lives
 
@@ -222,8 +311,11 @@ left_width = 42
 key.commit = ctrl+k
 ```
 
-Unknown settings are ignored. An invalid value keeps the default for that setting and writes a warning
-to `gitgud.log`, so a typo never stops gitgud from starting.
+Unknown settings and invalid values keep the default for that setting and write a warning to `gitgud.log`,
+so a typo never stops gitgud from starting.
+
+When the palette saves a setting it rewrites only that line (or appends it, or inserts it below its commented
+default such as `# key.commit = c`), keeps everything else byte for byte, and replaces the file atomically.
 
 ### Settings
 
@@ -294,7 +386,7 @@ For example (comments go on their own line, never after a value):
 key.down   = n, ctrl+n
 key.up     = e
 key.commit = ctrl+k
-key.push   = ctrl+p
+key.push   = ctrl+g
 # "none" unbinds an action
 key.pull   = none
 ```
@@ -304,7 +396,8 @@ tab backtab backspace delete insert up down left right pgup pgdn home end f1` �
 modifiers with `+`: `ctrl+z`, `alt+x`, `shift+up`. Use `none` to unbind an action. (`comma` and `plus`
 exist because `,` separates keys and `+` separates modifiers.)
 
-**Conflicts.** A key you set wins over another action's default, which is then dropped. If two of your own
+**Conflicts.** A key you set wins over another action's default, which is then dropped. (`Ctrl+P` opens the
+command palette by default, so bind other actions elsewhere or move `palette` first.) If two of your own
 settings claim the same key, the action that comes first in the table below keeps it. Both cases, and
 invalid key lists, are logged. The commit form and confirmation dialogs keep fixed keys.
 
@@ -347,6 +440,7 @@ All actions and their defaults:
 | `pull` | `p` | Pull into the checked-out branch |
 | `suspend` | `Ctrl+Z` | Suspend to the shell |
 | `help` | `?` | Show this help |
+| `palette` | `Ctrl+P` | Open the command palette (commands, settings, shortcuts) |
 
 ### Environment variables
 
@@ -381,6 +475,7 @@ key.stage = space, s
 |---|---|
 | Colours look washed out or wrong | Set `colors = 256` or `16`, or try `theme = default`. Under tmux, enable true-colour passthrough and set `colors = truecolor`. |
 | A theme's background shows as stripes or a different shade | Your terminal has less than true colour: use `colors = truecolor` if it supports it, otherwise accept the 256-colour approximation. |
+| "Not saved: ..." after changing something in the palette | The config file or its directory is not writable (the message says why). The change works until you quit; fix the permissions or edit the file elsewhere. |
 | A setting has no effect | Settings are read at startup: restart. Then look for a warning in `gitgud.log`. |
 | A key does nothing | Press `?` for the live key list. Another action of yours may have taken the key (see Conflicts); check `gitgud.log`. |
 | "git: command not found" or errors on every pane | `git` must be on the `PATH` that gitgud is started with. |
@@ -404,12 +499,25 @@ odin test src/tui            # unit tests; also src/git and src/app
 On Windows use `build.bat` with the same modes. See [ARCHITECTURE.md](ARCHITECTURE.md) for how the
 code is organised and [PLAN.md](PLAN.md) for the roadmap.
 
+### Screenshots
+
+The pictures in this README come from the real app: `tools/screenshots.py` builds a small demo repository,
+runs gitgud in a pseudo-terminal, feeds it keys, reads the terminal screen and draws it as a PNG. After a UI
+change, refresh them with:
+
+```bash
+python3 -m venv /tmp/shotenv && /tmp/shotenv/bin/pip install pillow pyte fonttools
+bash build.sh release
+/tmp/shotenv/bin/python tools/screenshots.py                  # everything, into docs/screenshots/
+/tmp/shotenv/bin/python tools/screenshots.py --only palette   # one scene
+```
+
 ### CI & releases
 
 - **Pull requests / `main`** ([ci.yml](.github/workflows/ci.yml)): the Linux runner runs the unit tests,
   compile-checks the Linux / macOS / Windows targets, and builds.
 - **Releases** ([release.yml](.github/workflows/release.yml)):
-  1. `git tag v0.1.0 && git push origin v0.1.0`: tests and release builds run natively on Linux, macOS and
+  1. `git tag v0.0.1-preview && git push origin v0.0.1-preview`: tests and release builds run natively on Linux, macOS and
      Windows, and a **draft** release is created with the archives and `SHA256SUMS`. The tag becomes the
      version shown in the status bar.
   2. Publish when ready: *Actions → Release → Run workflow* with the tag (or click *Publish* on the
@@ -423,6 +531,8 @@ gitgud/
 ├── ARCHITECTURE.md    # System design, data-flow, dependency graph
 ├── build.sh / build.bat  # Build: debug | release | profile | bench
 ├── tools/spall_summary.py # Text summary of a Spall trace
+├── tools/screenshots.py   # Generates docs/screenshots/ from the real app
+├── docs/screenshots/      # The README pictures
 └── src/
     ├── main.odin      # Entry point → app.run()
     ├── app/           # Application: state, key handling, render, main loop

@@ -1,59 +1,419 @@
 # gitgud
 
-A fast, keyboard-driven git TUI client written in [Odin](https://odin-lang.org/),
-inspired by [gitui](https://github.com/gitui-org/gitui).
+A fast, keyboard-driven git TUI client written in [Odin](https://odin-lang.org/).
 
-## Status
+The screen layout and much of the interaction model (stacked lists on the left, the diff on the
+right, tabs inside the Branches pane, number keys to jump between panes) are **inspired by [lazygit](https://github.com/jesseduffield/lazygit)**.
+The speed goals come from [gitui](https://github.com/gitui-org/gitui).
 
-**Phase 1 complete** — TUI library (`src/tui/`) is fully implemented and stable.
-Git integration and the full app are planned for Phase 2.
+## Contents
 
-See [PLAN.md](PLAN.md) for the full roadmap and [ARCHITECTURE.md](ARCHITECTURE.md)
-for the system design.
+- [Installation](#installation)
+- [Getting Started](#getting-started)
+- [Configuration](#configuration)
+- [Development](#development)
+- [Roadmap](#roadmap) · [Inspiration](#inspiration)
 
-## Build
+## Installation
+
+### Requirements
+
+- **git** on your `PATH`. gitgud runs the `git` executable for everything, so it behaves exactly like
+  your own git (hooks, signing, credential helpers, config). A recent git is recommended (2.20+); the
+  oldest it can work with is 2.11, which introduced `status --porcelain=v2`.
+- A terminal with **UTF-8** and at least **80×24** cells. True colour is optional: without it the themes
+  fall back to 256 or 16 colours (see [Colour depth](#colour-depth)). Mouse support is optional too.
+- Linux, macOS or Windows 10+ (Windows Terminal recommended). macOS and Linux are what gitgud is developed
+  and tested on; the Windows build compiles and is released, but its runtime behaviour has not been
+  tested on real machines yet, so reports are welcome.
+
+### Download a release
+
+Every release has one archive per platform plus a `SHA256SUMS` file:
+
+| Platform | Archive |
+|---|---|
+| Linux (x86-64) | `gitgud-<version>-linux-amd64.tar.gz` |
+| macOS (Apple silicon) | `gitgud-<version>-macos-arm64.tar.gz` |
+| Windows (x86-64) | `gitgud-<version>-windows-amd64.zip` |
+
+Download the one for your system from the project's **Releases** page, then:
 
 ```bash
-bash build.sh            # Linux / macOS, debug build
-bash build.sh release    # optimised build (-o:speed)
-bash build.sh profile    # optimised + Spall tracing (see Profiling)
-./build/gitgud
-
-build.bat [release]      # Windows (Windows 10 1809+ / Windows Terminal)
-build\gitgud.exe
-
-odin test src/tui    # unit tests
+# Linux / macOS
+tar -xzf gitgud-v0.1.0-macos-arm64.tar.gz
+sudo install -m 755 gitgud-v0.1.0-macos-arm64/gitgud /usr/local/bin/gitgud
+# no root access? use ~/.local/bin (make sure it is on your PATH)
+mkdir -p ~/.local/bin && install -m 755 gitgud-v0.1.0-macos-arm64/gitgud ~/.local/bin/gitgud
 ```
 
-Requires [Odin](https://odin-lang.org/) in `$PATH` (or point to it via `ODIN=/path/to/odin bash build.sh`).
+```powershell
+# Windows (PowerShell): unzip, then put gitgud.exe in a folder on your PATH
+Expand-Archive gitgud-v0.1.0-windows-amd64.zip -DestinationPath .
+New-Item -ItemType Directory -Force $env:USERPROFILE\bin | Out-Null
+Move-Item gitgud-v0.1.0-windows-amd64\gitgud.exe $env:USERPROFILE\bin\
+```
 
-## CI & releases
+To verify the download, compare the checksum of the archive (`shasum -a 256 <archive>` on macOS,
+`sha256sum <archive>` on Linux, `Get-FileHash <archive>` in PowerShell) with its line in `SHA256SUMS`.
 
-- **Pull requests / `main`** ([ci.yml](.github/workflows/ci.yml)): Linux runner runs the
-  unit tests, compile-checks Linux/macOS/Windows targets, and builds.
+> **macOS:** the binary is not code-signed. If Gatekeeper blocks a browser-downloaded copy, clear the
+> quarantine flag once: `xattr -d com.apple.quarantine /usr/local/bin/gitgud`.
+
+### Build from source
+
+You need [Odin](https://odin-lang.org/) (the version CI uses is pinned in
+[`.github/actions/setup-odin`](.github/actions/setup-odin/action.yml); a current `dev-` nightly works).
+
+```bash
+git clone <repository-url> gitgud && cd gitgud
+bash build.sh release            # Linux / macOS  ->  ./build/gitgud
+build.bat release                # Windows        ->  build\gitgud.exe
+
+sudo install -m 755 build/gitgud /usr/local/bin/gitgud     # optional: put it on your PATH
+```
+
+`ODIN=/path/to/odin bash build.sh release` selects an Odin that is not on your `PATH`, and
+`GITGUD_VERSION=v1.2.3 bash build.sh release` sets the version shown in the status bar
+(local builds show `v0.1.0-dev`).
+
+### Check the installation
+
+```bash
+gitgud --version       # prints the version
+gitgud --themes        # lists the colour themes with colour swatches
+gitgud --help
+```
+
+The first time it runs, gitgud creates its [config directory](#where-the-config-file-lives)
+with a default `config` file and a `gitgud.log`. To uninstall, delete the binary and that directory.
+
+## Getting Started
+
+### Open a repository
+
+Run `gitgud` from anywhere inside a git working tree (it finds the repository root itself):
+
+```bash
+cd ~/code/my-project
+gitgud
+```
+
+Outside a repository it shows git's error in the status bar and keeps running, so you can `cd`
+and restart. Quit with `q` (or `Ctrl+C`). Press `?` at any time for the list of keys.
+
+### The screen
+
+```
+╭  gitgud  main *  ────────────────────────────────────────────────────────────────╮
+│┏  1 Status  ━━━━━━━━━━━━━━━━━┓┌  Diff  ─────────────────────────────────────────┐│
+│┃▶  M a.txt                   ┃│diff --git a/a.txt b/a.txt                       ││
+│┃  ?? untracked.txt           ┃│index f384549..484e254 100644                    ││
+│┃                             ┃│--- a/a.txt                                      ││
+│┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛│+++ b/a.txt                                      ││
+│┌  2 Local · Remote · Tags ───┐│@@ -2,3 +2,4 @@ one                              ││
+││    hotfix                   ││ two                                             ││
+││    feature/login            ││ three                                           ││
+││▶ * main                     ││ four                                            ││
+│└─────────────────────────────┘│+more                                            ││
+│┌  3 Commits · main  ─────────┐│                                                 ││
+││▶ 7dba93a 3h   commit number…││                                                 ││
+││  8c65b43 3h   commit number…││                                                 ││
+││  cb88796 3h   commit number…││                                                 ││
+││  bf44bab 3h   commit number…││                                                 ││
+│└─────────────────────────────┘│                                                 ││
+│┌  4 Stash · 3  ──────────────┐│                                                 ││
+││▶ stash@{0} 2h   WIP on main…││                                                 ││
+│└─────────────────────────────┘└─────────────────────────────────────────────────┘│
+│ ? help  q quit  1-4 pane  j/k move  Enter open  Space stage  a stage  v0.1.0-dev │
+╰──────────────────────────────────────────────────────────────────────────────────╯
+```
+
+| Pane | Key | Shows |
+|---|---|---|
+| **Status** | `1` | Changed files, as a folder tree (or a flat list). `XY` shows staged / unstaged state like `git status`. |
+| **Branches** | `2` | Tabs for **Local** branches, **Remote** branches and **Tags** (switch with `[` and `]`). The checked-out branch is marked `*`. |
+| **Commits** | `3` | The history of whatever is selected in Branches. |
+| **Stash** | `4` | Your stashes. It is one line tall (the title shows the count) and grows while focused. |
+| **Diff** | `Enter` | Always on the right: the change, commit or stash selected in the focused list. |
+
+The focused pane has a thick border. The bottom bar shows only keys that do something right now, then,
+on the right, what gitgud is busy with and its version. gitgud never blocks: every git command runs
+in the background, so you can keep moving while a push or a slow `status` runs.
+
+### Your first commit
+
+1. **See what changed.** You start in the Status pane. `j` / `k` (or the arrow keys) move through the
+   files and the diff on the right follows the selection.
+2. **Stage.** `Space` stages the selected file, or unstages it if it is already staged. On a folder
+   (tree view) it stages everything inside. `a` stages everything, or unstages everything when it is
+   all staged already.
+3. **Commit.** Press `c`. Type the subject, `Tab` to the description, `Enter` to commit (`Alt+Enter`
+   adds a line break in the description, `Esc` cancels). If a hook rejects the commit, its output is
+   shown in the form and your text is kept.
+4. **Push.** `P` pushes the checked-out branch. A branch without an upstream is published to `origin`
+   (or to the only remote) and set to track it.
+5. **Pull.** `p` pulls with your `pull_strategy` (default `ff-only`: it fast-forwards or fails, and
+   never creates a merge commit by surprise).
+
+Failures (a rejected push, a diverged pull) open a dialog with git's own message.
+
+gitgud runs one repository-changing operation at a time (stage, check out, commit, push, pull). If you
+start another while one is still running you get "Busy: still pushing, try again in a moment" instead of
+two commands racing on the index; reading (browsing, diffs) is never blocked. Quitting while a git
+command is still running waits for it to finish and says so, so an operation is never cut in half.
+
+### Everyday tasks
+
+| I want to... | Do this |
+|---|---|
+| Switch to a local branch | `2`, move to it, `Space` (or `o` from any pane) |
+| Check out a remote branch | `2`, `]` for the Remote tab, select it, `Space`. gitgud asks before creating a local tracking branch. |
+| Check out a tag (detached HEAD) | `2`, `]` `]` for Tags, select, `Space` |
+| Browse a branch's history | `2`, select the branch, then `3` (or `Enter`): the Commits pane lists its commits |
+| Read a commit | `3`, select it, `Enter` to focus the diff and scroll with `j` / `k` |
+| Look at a stash | `4`: the diff shows the stash's patch |
+| Read a long diff | `z` makes the diff full screen; `Esc` or `z` goes back |
+| Get a big list | `.` maximizes the focused list; `Tab` / `1`–`4` switch lists while staying maximized |
+| Pick up changes made outside gitgud | `r` reloads every list (there is no file watcher yet) |
+| Change the look | Set `theme = ...` in the [config file](#configuration) |
+
+### Moving around
+
+| Keys | Action |
+|---|---|
+| `1` `2` `3` `4` | Jump to the Status / Branches / Commits / Stash pane |
+| `Tab` / `Shift+Tab` | Next / previous list (never the diff) |
+| `j` `k` / arrows, `PgUp` `PgDn`, `g` `G` | Move, page, jump to the top / bottom (scrolls the diff when it has focus) |
+| `Enter` / `Esc` | Move focus inward (list → diff; Branches → its commits → diff) / back out |
+| `Space` | The action for the selection in the focused pane: stage in Status, check out in Branches |
+| `s` `o` | The same two actions, usable from any pane |
+| `c` `a` `P` `p` `[` `]` | Commit, stage all, push, pull, previous / next Branches tab: they work whichever pane has focus |
+| `?` | Show all keys. `q` quits |
+
+The mouse works too: click a pane or a row to focus it, click a tab name in the Branches title to switch
+tabs, and scroll with the wheel. Every key above can be changed, see [Key bindings](#key-bindings).
+
+## Configuration
+
+gitgud reads one plain-text file when it starts. Edit it, restart gitgud, and the changes apply.
+
+### Where the config file lives
+
+| OS | Directory |
+|---|---|
+| Linux, macOS | `$XDG_CONFIG_HOME/gitgud/`, or `~/.config/gitgud/` when `XDG_CONFIG_HOME` is not set |
+| Windows | `%APPDATA%\gitgud\` |
+
+The directory is created on first run and contains:
+
+- `config`: the settings file. A commented default is written when it is missing; an existing file is
+  never rewritten, so your edits are safe across upgrades. Delete it to get a fresh default
+  (which also lists every theme and key).
+- `gitgud.log`: the log (never printed on screen). Configuration problems are reported here.
+
+### File format
+
+```ini
+# Lines starting with '#' are comments. Comments must be on their own line.
+# One `name = value` per line; spaces around '=' are optional.
+theme = catppuccin-mocha
+left_width = 42
+key.commit = ctrl+k
+```
+
+Unknown settings are ignored. An invalid value keeps the default for that setting and writes a warning
+to `gitgud.log`, so a typo never stops gitgud from starting.
+
+### Settings
+
+| Setting | Values | Default | Meaning |
+|---|---|---|---|
+| `theme` | a theme name, see [Themes](#themes) | `default` | Colour theme. |
+| `colors` | `auto`, `truecolor`, `256`, `16` | `auto` | Colour depth. `auto` detects it from `COLORTERM` / `TERM`. |
+| `status_view` | `tree`, `flat` | `tree` | Status pane as a folder tree (stage a whole folder at once) or one row per file. |
+| `left_width` | `15` – `85` | `38` | Width of the four lists, as a percent of the screen. |
+| `pull_strategy` | `ff-only`, `merge`, `rebase` | `ff-only` | How `p` integrates remote changes. |
+| `log_level` | `off`, `debug`, `info`, `warn`, `error` | `info` | How much goes to `gitgud.log`. |
+| `log_max_size` | bytes | `1048576` | When the log grows past this it is rotated to `gitgud.log.1`; `.1`–`.3` are kept. |
+| `key.<action>` | key list, see below | per action | Rebind a shortcut. |
+
+### Themes
+
+gitgud ships with 20 colour themes:
+
+| Theme | Variants |
+|---|---|
+| `default` | your terminal's own 16 colours (the default; no background is painted) |
+| Catppuccin | `catppuccin-mocha`, `catppuccin-macchiato`, `catppuccin-frappe`, `catppuccin-latte` (light) |
+| Dracula | `dracula` |
+| Nord | `nord` |
+| Gruvbox | `gruvbox-dark`, `gruvbox-light` |
+| Tokyo Night | `tokyo-night` |
+| Solarized | `solarized-dark`, `solarized-light` |
+| One Dark | `one-dark` |
+| Monokai | `monokai` |
+| Rosé Pine | `rose-pine`, `rose-pine-moon`, `rose-pine-dawn` (light) |
+| Kanagawa | `kanagawa` |
+| Everforest | `everforest-dark`, `everforest-light` |
+
+Set one with `theme = <name>`; `gitgud --themes` previews all of them with a swatch of their colours.
+Names are case-insensitive and `_` / spaces count as dashes; short names such as `catppuccin`, `gruvbox`,
+`solarized`, `tokyonight`, `onedark`, `rosepine` and `everforest` pick the usual variant. An unknown name
+keeps the default theme and logs the list of valid names to `gitgud.log`.
+
+The named themes use exact RGB colours and paint their own background; `default` keeps your terminal's
+palette (and its transparency, if any).
+
+#### Colour depth
+
+`colors = auto` detects what the terminal can show: `COLORTERM=truecolor` (or `24bit`) means 24-bit colour,
+a `TERM` ending in `256color` means 256 colours, anything else means 16. On terminals without true colour
+(macOS Terminal.app, tmux without `COLORTERM`) the RGB values are mapped to the nearest 256- or 16-colour
+value, so every theme still works, just less precisely. If detection guesses wrong (common over ssh or
+inside tmux), force it:
+
+```ini
+colors = truecolor
+```
+
+For tmux, also make sure it passes true colour through (`set -ga terminal-overrides ",*-256color:Tc"`).
+
+The palettes are the published colours of each theme, checked against their official sources; see
+[Inspiration](#inspiration) for where they come from.
+
+### Key bindings
+
+Every shortcut is configurable with a `key.<action>` line. The value is a comma-separated list of keys; the
+action then responds to any of them:
+
+For example (comments go on their own line, never after a value):
+
+```ini
+# move with n / e instead of j / k, and Ctrl+N as a second key for down
+key.down   = n, ctrl+n
+key.up     = e
+key.commit = ctrl+k
+key.push   = ctrl+p
+# "none" unbinds an action
+key.pull   = none
+```
+
+**Key syntax.** A key is a single character (`j`, `G`, `?`, `.`) or one of these names: `space enter esc
+tab backtab backspace delete insert up down left right pgup pgdn home end f1` … `f12` `comma plus`. Add
+modifiers with `+`: `ctrl+z`, `alt+x`, `shift+up`. Use `none` to unbind an action. (`comma` and `plus`
+exist because `,` separates keys and `+` separates modifiers.)
+
+**Conflicts.** A key you set wins over another action's default, which is then dropped. If two of your own
+settings claim the same key, the action that comes first in the table below keeps it. Both cases, and
+invalid key lists, are logged. The commit form and confirmation dialogs keep fixed keys.
+
+**Global keys.** All shortcuts work whichever pane has focus, except the ones that mean "the selection
+here" (`activate` / `Space`, moving, `Enter` / `Esc`). `stage` and `checkout` are the pane-independent
+versions of what `Space` does in the Status and Branches panes.
+
+All actions and their defaults:
+
+| Action (`key.<action>`) | Default | What it does |
+|---|---|---|
+| `quit` | `q`, `Ctrl+C` | Quit |
+| `pane_1` | `1` | Focus pane 1 (Status) |
+| `pane_2` | `2` | Focus pane 2 (Branches) |
+| `pane_3` | `3` | Focus pane 3 (Commits) |
+| `pane_4` | `4` | Focus pane 4 (Stash) |
+| `pane_next` | `Tab` | Focus the next pane |
+| `pane_prev` | `Shift+Tab` | Focus the previous pane |
+| `zoom` | `z` | Toggle the full-screen diff |
+| `maximize` | `.` | Maximize the focused list (Tab / 1-4 then switch lists, still maximized) |
+| `focus_in` | `Enter` | Move focus inward (Branches: to its commits, then the diff) |
+| `focus_out` | `Esc` | Move focus back out (or leave maximize) |
+| `refs_prev` | `[` | Branches pane: previous tab (local / remote / tags) |
+| `refs_next` | `]` | Branches pane: next tab (local / remote / tags) |
+| `up` | `k`, `↑` | Move up |
+| `down` | `j`, `↓` | Move down |
+| `page_up` | `PgUp` | Page up |
+| `page_down` | `PgDn` | Page down |
+| `top` | `g`, `Home` | Jump to top |
+| `bottom` | `G`, `End` | Jump to bottom |
+| `refresh` | `r` | Reload every list |
+| `stage_all` | `a` | Stage / unstage all changes |
+| `stage` | `s` | Stage / unstage the selected change or folder (from any pane) |
+| `checkout` | `o` | Check out the selected branch / tag (from any pane) |
+| `activate` | `Space` | Stage (Status pane) or check out (Branches pane) the selection here |
+| `fold` | `←` | Fold the selected folder (Status tree view) |
+| `unfold` | `→` | Unfold the selected folder (Status tree view) |
+| `commit` | `c` | Commit the staged changes (opens the commit form) |
+| `push` | `P` | Push the checked-out branch |
+| `pull` | `p` | Pull into the checked-out branch |
+| `suspend` | `Ctrl+Z` | Suspend to the shell |
+| `help` | `?` | Show this help |
+
+### Environment variables
+
+| Variable | Effect |
+|---|---|
+| `XDG_CONFIG_HOME` | Linux / macOS: where the `gitgud/` config directory lives |
+| `APPDATA` | Windows: where the `gitgud\` config directory lives |
+| `COLORTERM`, `TERM` | Used by `colors = auto` to detect the colour depth |
+| `ODIN`, `GITGUD_VERSION` | Build time only: Odin executable, version string (see [Build from source](#build-from-source)) |
+
+### An example config
+
+```ini
+# ~/.config/gitgud/config
+theme         = tokyo-night
+status_view   = tree
+left_width    = 40
+pull_strategy = ff-only
+log_level     = warn
+
+# jump panes with Alt+number as well
+key.pane_1 = 1, alt+1
+key.pane_2 = 2, alt+2
+# Space always stages, from any pane, and never checks out a branch
+# (gitgud logs that Space was taken away from `activate`; that is expected)
+key.stage = space, s
+```
+
+### Troubleshooting
+
+| Problem | What to check |
+|---|---|
+| Colours look washed out or wrong | Set `colors = 256` or `16`, or try `theme = default`. Under tmux, enable true-colour passthrough and set `colors = truecolor`. |
+| A theme's background shows as stripes or a different shade | Your terminal has less than true colour: use `colors = truecolor` if it supports it, otherwise accept the 256-colour approximation. |
+| A setting has no effect | Settings are read at startup: restart. Then look for a warning in `gitgud.log`. |
+| A key does nothing | Press `?` for the live key list. Another action of yours may have taken the key (see Conflicts); check `gitgud.log`. |
+| "git: command not found" or errors on every pane | `git` must be on the `PATH` that gitgud is started with. |
+| "Busy: still ..." in the status bar | One change to the repository runs at a time. Wait for the activity label on the right to clear and try again. |
+| gitgud pauses for a while when quitting | A git command (usually a push or pull over a slow connection) is still running; gitgud prints "waiting for ... to finish" and exits when it is done. `Ctrl+C` in the shell stops it immediately. |
+| `P` / `p` fail with an authentication error | ssh runs in batch mode and cannot prompt inside the TUI. Use an ssh agent or a git credential helper. |
+| Wrong config directory | See [Where the config file lives](#where-the-config-file-lives); on Linux / macOS `XDG_CONFIG_HOME` overrides `~/.config`. |
+
+## Development
+
+### Build and test
+
+```bash
+bash build.sh                # debug build -> ./build/gitgud  (reports memory leaks on exit)
+bash build.sh release        # optimised (-o:speed)
+bash build.sh profile        # optimised + Spall tracing (see Profiling)
+bash build.sh bench          # headless frame benchmark
+odin test src/tui            # unit tests; also src/git and src/app
+```
+
+On Windows use `build.bat` with the same modes. See [ARCHITECTURE.md](ARCHITECTURE.md) for how the
+code is organised and [PLAN.md](PLAN.md) for the roadmap.
+
+### CI & releases
+
+- **Pull requests / `main`** ([ci.yml](.github/workflows/ci.yml)): the Linux runner runs the unit tests,
+  compile-checks the Linux / macOS / Windows targets, and builds.
 - **Releases** ([release.yml](.github/workflows/release.yml)):
-  1. `git tag v0.1.0 && git push origin v0.1.0` — tests and release builds run natively on
-     Linux, macOS and Windows; a **draft** release is created with the archives and `SHA256SUMS`.
-  2. Publish when ready: *Actions → Release → Run workflow* with the tag (or click
-     *Publish* on the draft). Tags with a `-` suffix (`v0.2.0-rc.1`) become pre-releases.
-
-The Odin version used by CI is pinned in [`.github/actions/setup-odin`](.github/actions/setup-odin/action.yml).
-
-## Keybinds (Phase 1 demo)
-
-| Key         | Action                      |
-|-------------|-----------------------------|
-| `1` – `4`   | Switch tab                  |
-| `Tab`       | Toggle focus (Files ↔ Diff) |
-| `j` / `↓`  | Move down / scroll diff     |
-| `k` / `↑`  | Move up / scroll diff       |
-| `PgUp` / `PgDn`, `g` / `G` | Page, top / bottom |
-| `r`         | Refresh git status in the background |
-| `?`         | Keybinding help popup       |
-| `Ctrl+Z`    | Suspend to the shell        |
-| `q` / `Ctrl+C` | Quit                     |
-
-Mouse: click tabs/panels/files, wheel scrolls the panel under the cursor.
+  1. `git tag v0.1.0 && git push origin v0.1.0`: tests and release builds run natively on Linux, macOS and
+     Windows, and a **draft** release is created with the archives and `SHA256SUMS`. The tag becomes the
+     version shown in the status bar.
+  2. Publish when ready: *Actions → Release → Run workflow* with the tag (or click *Publish* on the
+     draft). Tags with a `-` suffix (`v0.2.0-rc.1`) become pre-releases.
 
 ## Project Structure
 
@@ -69,7 +429,7 @@ gitgud/
     ├── bench/         # Headless frame benchmark
     ├── prof/          # Opt-in Spall profiler (no-op unless -define:PROFILE=true)
     └── tui/           # Self-contained TUI library  (package tui)
-        ├── style.odin     Color + Style types, ANSI SGR helpers
+        ├── style.odin     Color (16 ANSI or RGB) + Style, hex parsing, 256 / 16-colour fallback
         ├── rect.odin      Rect geometry primitive
         ├── buffer.odin    Offscreen cell grid, display-width aware writes
         ├── layout.odin    Constraint-based layout engine
@@ -98,19 +458,22 @@ Open `.spall` files in the [Spall viewer](https://gravitymoth.com/spall/spall-we
 Add `-define:PROFILE_AUTO=true` to trace every procedure (slow, large traces — short runs only).
 See ARCHITECTURE.md → Profiling for the current baseline and bottlenecks.
 
-## Logging & config
-
-Runtime files live in `~/.config/gitgud/` (`%APPDATA%\gitgud` on Windows),
-created on first run:
-
-- `config` — `key = value` settings; `log_level = off|debug|info|warn|error`,
-  `log_max_size` (bytes) rotates the log to `gitgud.log.1..3` when exceeded
-- `gitgud.log` — log output, appended across runs (never touches the screen)
-
 ## Roadmap
 
 | Phase | Goal | Status |
 |-------|------|--------|
 | **1** | Stable TUI library with all core widgets | ✅ Complete |
-| **2** | Git integration via libgit2 (status, diff, log, branch, stash) | 🔲 Planned |
+| **2** | Git integration via the git CLI, async (status, diff, branches, tags, log, stash, stage/unstage, commit, push, pull, checkout) | ✅ Complete |
 | **3** | Performance — async git ops, inotify refresh, arena allocators | 🔲 Planned |
+
+## Inspiration
+
+- [lazygit](https://github.com/jesseduffield/lazygit) — the single-screen layout, the Local / Remote /
+  Tags tabs in the Branches pane, number keys for panes and the commit / stash / branch workflow.
+- [gitui](https://github.com/gitui-org/gitui) — the goal of a fast, dependency-light native git TUI.
+- The colour themes are the published palettes of [Catppuccin](https://catppuccin.com),
+  [Dracula](https://draculatheme.com), [Nord](https://www.nordtheme.com),
+  [Gruvbox](https://github.com/morhetz/gruvbox), [Tokyo Night](https://github.com/folke/tokyonight.nvim),
+  [Solarized](https://ethanschoonover.com/solarized), [One Dark](https://github.com/joshdick/onedark.vim),
+  Monokai, [Rosé Pine](https://rosepinetheme.com), [Kanagawa](https://github.com/rebelot/kanagawa.nvim) and
+  [Everforest](https://github.com/sainnhe/everforest); all belong to their authors.

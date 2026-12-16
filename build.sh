@@ -29,6 +29,8 @@ case "$MODE" in
              PKG="${ROOT}/src/bench"
              NAME="bench" ;;
 esac
+# GITGUD_VERSION (e.g. a release tag) is shown in the status bar; unset = development version.
+if [[ -n "${GITGUD_VERSION:-}" ]]; then FLAGS+=(-define:GITGUD_VERSION="${GITGUD_VERSION}"); fi
 OUT="${OUT_DIR}/${NAME}"
 
 mkdir -p "${OUT_DIR}"

@@ -81,7 +81,7 @@ run_scenario :: proc(sc: Scenario) -> (stats: Stats) {
 	defer tui.terminal_free(&term)
 
 	state := app.app_init()
-	state.focus = .Diff
+	state.focus = .Detail
 	diff_text: string
 	if sc.diff_lines > 0 {
 		spans: []tui.Span
@@ -98,7 +98,7 @@ run_scenario :: proc(sc: Scenario) -> (stats: Stats) {
 		prof.scope("frame")
 		if sc.scroll {
 			// Jump around so every frame redraws the panel and deep offsets are hit.
-			state.diff_scroll = (i * 7919) % max(sc.diff_lines, 1)
+			app.detail_view(&state).detail_scroll = (i * 7919) % max(sc.diff_lines, 1)
 		}
 
 		start := time.tick_now()
@@ -134,7 +134,7 @@ synthetic_diff :: proc(lines: int) -> (text: string, spans: []tui.Span) {
 	start := 0
 	for end, i in ends {
 		line := text[start:end]
-		style := app.STYLE_DIFF_META if line[0] == '@' else app.STYLE_DIFF_ADD if line[0] == '+' else app.STYLE_DIFF_REM if line[0] == '-' else tui.STYLE_DEFAULT
+		style := app.S.diff_meta if line[0] == '@' else app.S.diff_add if line[0] == '+' else app.S.diff_rem if line[0] == '-' else tui.STYLE_DEFAULT
 		spans[i] = {line, style}
 		start = end
 	}

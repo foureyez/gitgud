@@ -22,6 +22,9 @@ Terminal :: struct {
 	input:     [64]byte, // unparsed input bytes carried between polls
 	input_len: int,
 	paste:     strings.Builder, // bracketed-paste accumulator
+	styles:    ^Style_Table, // shared by both buffers: resolves Cell.style
+	depth:     Color_Depth, // how many colours the terminal shows; RGB is converted to fit
+	base:      Style, // colours for cells that leave them unset (see terminal_set_base)
 }
 
 @(private)
@@ -43,7 +46,31 @@ init :: proc(allocator := context.allocator) -> Terminal {
 
 	w, h := terminal_size()
 	log.debugf("terminal size %dx%d", w, h)
-	return terminal_create(Rect{0, 0, w, h}, allocator)
+	t := terminal_create(Rect{0, 0, w, h}, allocator)
+	t.depth = color_depth_detect()
+	log.debugf("colour depth %v", t.depth)
+	return t
+}
+
+// terminal_set_color_depth overrides the detected colour depth (e.g. from a
+// user setting when detection guesses wrong, as under tmux).
+terminal_set_color_depth :: proc(t: ^Terminal, depth: Color_Depth) {
+	t.depth = depth
+	terminal_invalidate(t)
+}
+
+// terminal_set_base sets the foreground / background / modifiers used for
+// every cell that does not specify its own. A theme sets its background and
+// text colour here once, so no widget has to know about them. The whole
+// screen is repainted.
+terminal_set_base :: proc(t: ^Terminal, base: Style) {
+	t.base = base
+	terminal_invalidate(t)
+}
+
+// terminal_invalidate makes the next render redraw every cell.
+terminal_invalidate :: proc(t: ^Terminal) {
+	for &c in t.previous.content { c = Cell{char = -1, style = 0xffff} } // never equal to a real cell
 }
 
 // terminal_destroy restores the terminal and releases all buffers.
@@ -57,10 +84,14 @@ destroy :: proc(t: ^Terminal, allocator := context.allocator) {
 // terminal_create allocates a Terminal of the given size without touching the
 // real terminal. Use it with terminal_render for tests and benchmarks.
 terminal_create :: proc(area: Rect, allocator := context.allocator) -> Terminal {
+	styles := new(Style_Table, allocator)
+	style_table_init(styles, allocator)
 	return Terminal {
-		current = buffer_new(area, allocator),
-		previous = buffer_new(area, allocator),
+		current = buffer_new(area, allocator, styles),
+		previous = buffer_new(area, allocator, styles),
 		output = strings.builder_make(allocator),
+		styles = styles,
+		depth = .True_Color,
 	}
 }
 
@@ -69,6 +100,9 @@ terminal_free :: proc(t: ^Terminal, allocator := context.allocator) {
 	buffer_free(&t.current, allocator)
 	buffer_free(&t.previous, allocator)
 	strings.builder_destroy(&t.output)
+	style_table_destroy(t.styles)
+	free(t.styles, allocator)
+	t.styles = nil
 }
 
 // terminal_restore leaves the alternate screen, shows the cursor and restores
@@ -141,7 +175,7 @@ terminal_render :: proc(t: ^Terminal) -> string {
 
 	width := int(t.current.area.width)
 	next_x, next_y := -1, -1 // where the terminal cursor sits after the last write
-	last_style: Style
+	last_id: Style_Id
 	style_set := false
 
 	for cell, i in t.current.content {
@@ -156,18 +190,22 @@ terminal_render :: proc(t: ^Terminal) -> string {
 			strings.write_byte(sb, 'H')
 		}
 
-		if !style_set || cell.style != last_style {
+		if !style_set || cell.style != last_id {
+			style := style_lookup(t.styles, cell.style)
+			if style.fg == nil { style.fg = t.base.fg }
+			if style.bg == nil { style.bg = t.base.bg }
+			style.mods += t.base.mods
 			strings.write_string(sb, "\x1b[0")
-			for m in cell.style.mods {
+			for m in style.mods {
 				strings.write_byte(sb, ';')
 				strings.write_int(sb, MODIFIER_SGR[m])
 			}
 			strings.write_byte(sb, ';')
-			strings.write_int(sb, color_ansi_fg(cell.style.fg))
+			write_color_sgr(sb, style.fg, t.depth, false)
 			strings.write_byte(sb, ';')
-			strings.write_int(sb, color_ansi_bg(cell.style.bg))
+			write_color_sgr(sb, style.bg, t.depth, true)
 			strings.write_byte(sb, 'm')
-			last_style, style_set = cell.style, true
+			last_id, style_set = cell.style, true
 		}
 
 		strings.write_rune(sb, cell.char)
@@ -193,7 +231,7 @@ suspend :: proc(t: ^Terminal) {
 	raw_enabled = true
 	os.write_string(os.stdout, ENTER_SEQ)
 	terminal_resize(t)
-	for &c in t.previous.content { c = Cell{char = -1} } // never equal to a real cell
+	terminal_invalidate(t)
 	log.debug("resumed from suspend")
 }
 

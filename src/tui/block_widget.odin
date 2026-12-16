@@ -24,7 +24,8 @@ Block :: struct {
 	border_style:   Border_Style,
 	border_color:   Style,
 	padding:        Padding,
-	focused:        bool,         // when true the border is drawn in cyan
+	focused:        bool,         // when true the border is drawn in focus_color
+	focus_color:    Color,        // border colour while focused (nil = cyan)
 	focused_border: Border_Style, // when focused, overrides border_style (.None = keep border_style)
 }
 
@@ -76,7 +77,7 @@ block_render :: proc(b: Block, buf: ^Buffer, area: Rect) {
 	g := GLYPHS[b.border_style]
 	bc := b.border_color
 	if b.focused {
-		bc = style_fg(bc, .Cyan)
+		bc = style_fg(bc, b.focus_color if b.focus_color != nil else Color(.Cyan))
 		if b.focused_border != .None { g = GLYPHS[b.focused_border] }
 	}
 

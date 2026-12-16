@@ -5,7 +5,7 @@ Odin git TUI. See PLAN.md (roadmap) and ARCHITECTURE.md (design).
 ## Verify changes
 
 ```bash
-odin test src/tui -vet                                   # unit tests
+odin test src/tui -vet                                   # unit tests (also src/git, src/app)
 for t in linux_amd64 darwin_arm64 windows_amd64; do      # every platform must compile
   odin check src -vet -target:$t
   odin check src -vet -target:$t -define:PROFILE=true -define:PROFILE_AUTO=true
@@ -23,6 +23,16 @@ bash build.sh bench                                      # perf regression check
 - `python3 tools/spall_summary.py <trace>` — per-scope calls / total / self time.
 - Add `prof.scope(#procedure)` at the top of new render/hot-path procs; it compiles out
   unless `-define:PROFILE=true`. Avoid `PROFILE_AUTO` on long runs (GBs of trace).
+
+## Memory checking
+
+- `bash build.sh` (debug, `-debug`) wraps `context.allocator` in a `mem.Tracking_Allocator`
+  (`src/main.odin`). On exit, after the terminal is restored, leaks and bad frees are
+  printed to stderr with source locations and the process exits 1. Release builds have
+  no tracking. Worker threads use the same allocator (the tracker is mutex-guarded).
+- Check a session: `./build/gitgud 2>leaks.txt`, use the app, quit, read `leaks.txt`.
+- `runtime.heap_allocator()` allocations (event queue, task structs) bypass the tracker.
+- Panics and `os.exit` skip the report.
 
 ## Logging & config
 
@@ -67,12 +77,48 @@ bash build.sh bench                                      # perf regression check
   package-level data (see `TAB_TITLES`).
 - Autoformat is disabled (`ols.json`: `enable_format: false`); keep the existing style.
 - Build output goes to `build/` (gitignored) — don't commit binaries.
+- Start every background job with `run_job` (not `spawn`) so the status bar can show it.
 - Background work: never touch `App_State` from a worker. Use `app.git_spawn` /
   `tui.run_task(kind, data, work)`; the result arrives as `tui.Custom_Event` in
   `handle_custom` (add a `Task_Kind`). Workers must not rely on the UI thread's
   `context.temp_allocator`.
-- Keys are data: add a `Binding` to `BINDINGS` in `app/state.odin` (plus an `Action`)
-  instead of extending a switch; the help bar and `?` popup pick it up. Binding tables
-  can't call procs at package scope — use struct literals (`{key = .Char, char = 'x'}`).
+- Keys are data and user-configurable: add an `Action`, a `KEY_INFO` entry (config name,
+  description, default keys) and, if it should show in the status bar, a `HINT_GROUPS` entry in
+  `app/keys.odin`; the dispatch table, hints and `?` popup are built from them. Never match
+  `Key_Event`s ad hoc outside the text dialogs. The dialog tables (`CONFIRM_BINDINGS` ...) are
+  fixed and use struct literals (`{key = .Char, char = 'x'}`), since tables cannot call procs
+  at package scope.
 - Stateful widgets take app-owned state (`List_State`, `Tabs_State`); paragraphs take
   `paragraph_index` output — index once at load, never per frame.
+- Status rows can be tree folders (`view_folder`): folder rows have no source entry (`view_src` = -1),
+  their key is `dir|<path>`; handle them wherever the selected row is read.
+- List rows may be headers/rules (`List_Item.kind`); never index source data with `list_state.selected`
+  directly, use `view_selected_src` / `view_key` (rows and source entries are not 1:1).
+- UI panes: a pane is a `Panel` backed by a `View_Id` list (`pane_view_id`) plus a rect in `Frame`; add keys as `Binding`s and use
+  `Modal` (confirm / message) for prompts and long errors instead of the one-line status bar.
+- Git: all git access goes through `src/git` (CLI runner + pure parsers); never call
+  `git` from the UI thread. Add new reads as a `Job` kind in `app/tasks.odin` and handle
+  the `Result` in `state.odin`. Parser tests use canned porcelain text; keep a real-repo
+  test for anything touching `run`. Porcelain paths are repo-root relative, so jobs run
+  with `dir = state.repo_dir`.
+- Library procs must not call `free_all(context.temp_allocator)`: callers keep their own temp
+  allocations alive across calls (this once freed a branch name mid-push). Only the frame loop
+  and worker entry points reset it.
+- Never run interactive child processes: git must not prompt (see `git.init`: no terminal prompt,
+  ssh `BatchMode`). Commit hooks that read the terminal will hang the commit.
+- Shortcuts are global by default: a handler acts on the view it belongs to and must not check which pane
+  has focus. If an action truly depends on focus, say so in `action_available` (the hint bar uses it too)
+  rather than guarding inside the handler.
+- User-facing docs live in README.md (Installation, Getting Started, Configuration). `test_readme_config_examples`
+  parses every ```ini example there and checks that every action, setting and theme is documented, so update the
+  README when you add one.
+- Colours: never hard-code `.Cyan` / RGB values in app code. Use the roles in `S` (`app/theme.odin`); a new
+  role means a new field in `Theme` and `Styles` plus an entry in every theme. Widgets in `src/tui` take their
+  colours as parameters or use nil (the base style fills them in).
+- Adding a theme: append to `THEMES` in `app/theme.odin` with the *published* hex values (check the official
+  palette; do not rely on memory) and run `odin test src/app`; the palette test catches typos and unreadable colours.
+- Background work: use `tui.run_task` / `run_job`, never your own detached thread (`self_cleanup`). Workers must be
+  joinable so `shutdown_tasks` can wait for them before the allocator is destroyed; anything that changes the
+  repository must be a `is_mutation` job so it is serialized.
+- Every git call goes through `git.run`, which passes `--literal-pathspecs`. Pass file names as plain arguments (after
+  `--`), and pass both paths of a rename when unstaging it.

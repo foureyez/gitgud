@@ -2,10 +2,18 @@ package tui
 
 import "../prof"
 
+// Item_Kind says how a List row is drawn and whether it can be selected.
+Item_Kind :: enum {
+	Normal, // a selectable row
+	Header, // a label (section title): drawn at the row-text column, never selectable
+	Rule, // a horizontal line from the row-text column to the right edge, never selectable
+}
+
 // List_Item is a single row in a List widget.
 List_Item :: struct {
 	text:  string,
 	style: Style,
+	kind:  Item_Kind,
 }
 
 // List is the render-time configuration of a scrollable, selectable list.
@@ -44,11 +52,24 @@ list_render :: proc(l: List, buf: ^Buffer, area: Rect, state: ^List_State) {
 	symbol_width := min(u16(string_width(l.highlight_symbol)), list_area.width)
 
 	viewport := int(list_area.height)
+	state.selected = list_snap(l.items, state.selected)
 	list_scroll_to_selected(len(l.items), state, viewport)
+	// Keep section headers above the first selectable row in view.
+	if state.selected == list_snap(l.items, 0) { state.offset = 0 }
 
 	for i := state.offset; i < min(state.offset + viewport, len(l.items)); i += 1 {
 		row := list_area.y + u16(i - state.offset)
 		item := l.items[i]
+
+		switch item.kind {
+		case .Normal:
+		case .Header: // aligned with the row text, i.e. after the highlight-symbol column
+			buffer_set_string_truncated(buf, list_area.x + symbol_width, row, item.text, item.style, list_area.width - symbol_width)
+			continue
+		case .Rule:
+			buffer_fill(buf, Rect{list_area.x + symbol_width, row, list_area.width - symbol_width, 1}, '─', item.style)
+			continue
+		}
 
 		is_selected := i == state.selected
 		item_style := item.style
@@ -88,12 +109,26 @@ list_scroll_to_selected :: proc(items_len: int, state: ^List_State, viewport_hei
 	}
 }
 
-// list_move_up decrements the selection by 1.
-list_move_up :: proc(state: ^List_State) {
-	if state.selected > 0 { state.selected -= 1 }
+// list_snap returns the selectable row nearest to `idx`, searching in
+// direction `dir` (+1 down, -1 up) first and the other way second. Lists
+// without headers return idx clamped into range.
+list_snap :: proc(items: []List_Item, idx: int, dir := 1) -> int {
+	n := len(items)
+	if n == 0 { return 0 }
+	i := clamp(idx, 0, n - 1)
+	for step in ([2]int{dir, -dir}) {
+		for j := i; j >= 0 && j < n; j += step {
+			if items[j].kind == .Normal { return j }
+		}
+	}
+	return i
 }
 
-// list_move_down increments the selection by 1.
-list_move_down :: proc(state: ^List_State, items_len: int) {
-	if state.selected < items_len - 1 { state.selected += 1 }
+// list_step moves the selection by `delta` rows (saturating) and lands on a
+// selectable row, skipping headers and rules.
+list_step :: proc(items: []List_Item, state: ^List_State, delta: int) {
+	n := len(items)
+	if n == 0 { return }
+	d := clamp(delta, -n, n)
+	state.selected = list_snap(items, clamp(state.selected + d, 0, n - 1), 1 if delta >= 0 else -1)
 }

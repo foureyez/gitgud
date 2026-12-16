@@ -86,3 +86,8 @@ _read_input :: proc(buf: []byte, timeout_ms: int) -> int {
 	}
 	return utf16.decode_to_utf8(buf, units[:n])
 }
+
+// Windows consoles with virtual-terminal support (Windows 10 1703+) show 24-bit colour.
+_color_depth_detect :: proc() -> Color_Depth {
+	return .True_Color
+}

@@ -5,7 +5,7 @@
 | Phase | Goal | Status |
 |-------|------|--------|
 | **1** | Stable, self-contained TUI library | ✅ Complete |
-| **2** | Git integration via libgit2 | 🔲 Planned |
+| **2** | Git integration via the git CLI (async) | ✅ Complete |
 | **3** | Performance optimisations | 🔲 Planned |
 
 ---
@@ -181,43 +181,56 @@ terminal, so `events.odin` is shared unchanged.
 
 ## Phase 2 — Git Integration
 
-### Git Backend: libgit2 via C FFI
-Using libgit2 (via Odin `foreign import`) rather than shelling out gives
-structured data, no subprocess overhead, and sets up for async later.
-Only the subset gitgud needs will be bound.
+### Git Backend: the `git` executable (decision)
 
-The `foreign import` picks the library per OS:
+Every client that needs full git behaviour shells out: lazygit, GitHub Desktop
+(moved *away* from libgit2), Atom's git package, VS Code, Magit, tig. libgit2
+lags git (no interactive rebase, hooks are not run, worktree-config and other
+extensions unsupported), needs a C library on every OS (breaks our
+dependency-free CI/releases), and is *slower* than `git status` on large repos
+(measured ~2.5x on 100k files; gitui's libgit2 status took minutes on a 1.7M-file
+repo where `git status` took ~2 s). gitoxide has no C ABI usable from Odin.
+libgit2 only wins on huge history walks, which we bound (`-n 300`).
 
-```odin
-when ODIN_OS == .Windows {
-	foreign import libgit2 "git2.lib"          // + git2.dll next to the exe
-} else {
-	foreign import libgit2 "system:git2"       // Linux: libgit2-dev; macOS: brew install libgit2
-}
-```
+Cost: ~5-20 ms per process, hidden because every call runs on a worker thread.
+All git access sits behind `src/git`, so a hot path can be swapped for an
+in-process implementation later without touching the app.
 
-On macOS Homebrew's lib dir is not on the default linker path:
-`-extra-linker-flags:"-L$(brew --prefix)/lib"`.
+Speed rules: `GIT_OPTIONAL_LOCKS=0`, porcelain v2 / `-z` machine formats, no
+pager or colour, independent jobs in parallel, lazy per-tab loading, coalesced
+detail requests, stale results dropped by sequence number.
 
-#### Planned packages under `src/git/`
-
-| File | Responsibility |
-|------|---------------|
-| `repo.odin`   | Open/discover repo, get HEAD, check dirty state |
-| `status.odin` | `git_status_list` → `[]File_Status{path, staged_delta, unstaged_delta}` |
-| `diff.odin`   | Per-file diff (staged or unstaged) → `[]Diff_Line{kind, content}` |
-| `log.odin`    | `git_revwalk` → `[]Commit{hash, message, author, time}` |
-| `branch.odin` | List local/remote branches, checkout, create, rename, delete |
-| `stash.odin`  | List, save, pop, apply, drop stashes |
-
-### App Wiring: `src/app/`
+#### `src/git/` (pure parsers + a blocking runner; call from workers only)
 
 | File | Responsibility |
 |------|---------------|
-| `app.odin`      | Main loop: `poll_event → handle_event → maybe_refresh_git → render → flush` |
-| `state.odin`    | Global state: active tab, focus, scroll positions, cached git data, dirty flags |
-| `keybinds.odin` | Configurable key→action map (vim bindings optional) |
-| `tabs/*.odin`   | Per-tab render + event handling (Status, Log, Files, Stashing) |
+| `run.odin`    | `init` (env), `run(args, dir)`, `repo_root` |
+| `status.odin` | `status --porcelain=v2 --branch -z` → `Status{branch, upstream, ahead, behind, entries}` |
+| `diff.odin`   | `diff_load` (vs HEAD, untracked via `--no-index`, `show`, `stash show -p`), `stage_path` |
+| `log.odin`    | `log -z --format` → `Commit_List` |
+| `stash.odin`  | `stash list` → `Stash_List` |
+| `refs.odin`   | `for-each-ref` → `Ref_List` (local branches first, then remote branches; tags) |
+| `checkout.odin` | `checkout_branch`, `checkout_detached` (tags), `checkout_track` (remote → new local branch) |
+
+#### App wiring (`src/app/`)
+
+| File | Responsibility |
+|------|---------------|
+| `views.odin`    | `Ref_Tab` (Local, Remote, Tags), `View_Id`, `View` per data view (rows, selection, detail), selection kept across reloads by key |
+| `tasks.odin`    | `Job`/`Result`, `spawn`, worker: runs git, parses, colours and indexes off the UI thread |
+| `diffcolor.odin`| Diff line styling |
+| `state.odin`    | Bindings, `app_tick` (resolve repo → lazy load → coalesced detail request), result handlers |
+
+The UI is a single screen inspired by lazygit: four lists stacked on the left (1 Status, 2 Branches, 3 Commits, 4 Stash; fixed heights, Stash is one line until focused, `.` maximizes the focused one) and the diff on the right (`z` makes it full-screen). Commits shows the branch or tag selected in Branches. `Space` on a local branch switches, on a tag checks out detached, on a remote branch asks to create a tracking branch; failures show git's message in a dialog. `left_width` tunes the layout.
+
+Status pane: `status_view = tree|flat` in config; in tree view `Space` on a folder stages/unstages everything inside it and `←`/`→` fold it.
+
+Keys: `1`-`4` panes, `Tab`/`Shift+Tab` next/previous list, `Enter`/`Esc` focus in/out, `[`/`]` Local/Remote/Tags tabs, `.` maximize list, `z` zoom, `Space` act on the selection here (stage / checkout; also global `s` / `o`), `a` stage all, `j/k` move, `r` refresh all, `?` help.
+
+Commit (`c`, form with subject + description), push (`P`) and pull (`p`, `pull_strategy`) run as background jobs, and every key is remappable via `key.<action>` config lines.
+
+Not done yet (later): amend / sign-off, force-push, create / delete / rename branches, discard, hunk staging, a
+filesystem watcher (Phase 3), cancelling in-flight tasks.
 
 ---
 
@@ -226,7 +239,7 @@ On macOS Homebrew's lib dir is not on the default linker path:
 | Optimisation | Approach |
 |-------------|----------|
 | Partial refresh | Re-query git only on filesystem change, behind a small per-OS watcher backend (same pattern as `terminal_*.odin`): `inotify` (Linux), `kqueue` (macOS/BSD), `ReadDirectoryChangesW` (Windows); fall back to polling `.git/index` mtime |
-| Async git ops (**infrastructure done**: `tui.run_task`, `app.git_spawn`) | Long ops (fetch, push, large log walks) on a background thread; progress via shared channel; main loop stays responsive with spinner |
+| Async git ops (**done** for reads/stage: `tui.run_task`, `app.spawn`) | Long ops (fetch, push, large log walks) on a background thread; progress via shared channel; main loop stays responsive with spinner |
 | Incremental diff (**done**) | Build a line-start index once per diff load; cache the line count; `Paragraph` jumps straight to the scroll offset and renders only visible lines; widen scroll offsets from `u16` to `int`. Target: 100k-line diff frame < 50 µs (`bash build.sh bench`) |
 | Idle redraws (**done**) | Skip render + flush when `poll_event` timed out and no state changed |
 | Arena allocator | `mem.Arena` per frame for bulk-free with zero fragmentation |
@@ -251,4 +264,6 @@ Build script: `odin build src -out:build/gitgud -vet` plus `-debug` (default) or
 `-o:speed` (`release`); any further args are passed through to `odin build`.
 `build/` is gitignored.
 
-Phase 2 linking example: `bash build.sh release -extra-linker-flags:"-L$(brew --prefix)/lib"`.
+### Colours and themes
+
+`Color` is ANSI-16 | RGB | default, with automatic fallback to 256 / 16 colours by terminal capability. 20 built-in themes (Catppuccin x4, Dracula, Nord, Gruvbox x2, Tokyo Night, Solarized x2, One Dark, Monokai, Rosé Pine x3, Kanagawa, Everforest x2, plus `default` = terminal colours), selected with `theme = <name>` and `colors = auto|truecolor|256|16` in the config; `gitgud --themes` previews them.

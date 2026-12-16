@@ -201,17 +201,17 @@ move :: proc(state: ^App_State, delta: int) {
 
 handle_mouse :: proc(state: ^App_State, m: tui.Mouse_Event) {
 	if state.show_help { return }
-	in_files := tui.rect_contains(state.frame.files_area, m.x, m.y)
-	in_diff := tui.rect_contains(state.frame.diff_area, m.x, m.y)
+	in_files := tui.rect_contains(state.frame.files_rect, m.x, m.y)
+	in_diff := tui.rect_contains(state.frame.diff_rect, m.x, m.y)
 	switch m.kind {
 	case .Down:
 		if m.button != .Left { return }
-		if i, ok := tui.tabs_hit(state.tabs, state.frame.tab_area, m.x, m.y); ok {
+		if i, ok := tui.tabs_hit(state.tabs, state.frame.tab_rect, m.x, m.y); ok {
 			state.tabs_state.selected = i
 		} else if in_files {
 			state.focus = .Files
-			if tui.rect_contains(state.frame.files_inner, m.x, m.y) {
-				row := state.files_state.offset + int(m.y - state.frame.files_inner.y)
+			if tui.rect_contains(state.frame.files_inner_rect, m.x, m.y) {
+				row := state.files_state.offset + int(m.y - state.frame.files_inner_rect.y)
 				if row < len(state.files_list.items) { state.files_state.selected = row }
 			}
 		} else if in_diff {

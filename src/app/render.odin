@@ -26,12 +26,12 @@ STYLE_DIFF_META :: tui.Style{fg = .Bright_Black}
 // Frame is the computed geometry of one frame: every rect, block and derived
 // value a paint step needs. compute_frame produces it; paint consumes it.
 Frame :: struct {
-	area:         tui.Rect,
-	tab_area:     tui.Rect,
-	files_area:   tui.Rect,
-	diff_area:    tui.Rect,
-	status_area:  tui.Rect,
-	files_inner:  tui.Rect,
+	area:              tui.Rect,
+	tab_rect:          tui.Rect,
+	files_rect:        tui.Rect,
+	diff_rect:         tui.Rect,
+	status_rect:       tui.Rect,
+	files_inner_rect:  tui.Rect,
 
   // Blocks: If rects need a border + title 
 	outer_block:  tui.Block,
@@ -73,9 +73,9 @@ compute_frame :: proc(state: ^App_State, area: tui.Rect) {
 		inner,
 		context.temp_allocator,
 	)
-	f.tab_area = v_rects[0]
+	f.tab_rect = v_rects[0]
 	content_area := v_rects[1]
-	f.status_area = v_rects[2]
+	f.status_rect = v_rects[2]
 
 	// ── Horizontal split ── 
   // | file list(38%) |     diff view (rest)     |
@@ -84,8 +84,8 @@ compute_frame :: proc(state: ^App_State, area: tui.Rect) {
 		content_area,
 		context.temp_allocator,
 	)
-	f.files_area = h_rects[0]
-	f.diff_area = h_rects[1]
+	f.files_rect = h_rects[0]
+	f.diff_rect = h_rects[1]
 
 	// ── Panel geometry + the state readouts used for hit-testing and paging.
 	// (Focused blocks draw their border in cyan.)
@@ -106,8 +106,8 @@ compute_frame :: proc(state: ^App_State, area: tui.Rect) {
 		focused_border = .Thick,
 	}
 
-	f.files_inner = tui.block_inner(f.files_block, f.files_area)
-	f.diff_height = int(tui.block_inner(f.diff_block, f.diff_area).height)
+	f.files_inner_rect = tui.block_inner(f.files_block, f.files_rect)
+	f.diff_height = int(tui.block_inner(f.diff_block, f.diff_rect).height)
 
 	// Keep the scroll offset within the content (also after a resize).
 	state.diff_scroll = clamp(state.diff_scroll, 0, diff_max_scroll(state))
@@ -126,10 +126,10 @@ compute_frame :: proc(state: ^App_State, area: tui.Rect) {
 render_frame :: proc(state: ^App_State, buf: ^tui.Buffer) {
 	f := &state.frame
 	tui.block_render(f.outer_block, buf, f.area)
-	tui.tabs_render(state.tabs, buf, f.tab_area, &state.tabs_state)
+	tui.tabs_render(state.tabs, buf, f.tab_rect, &state.tabs_state)
 	paint_files(state, buf)
 	paint_diff(state, buf)
-	paint_status_bar(state, f.status_area, buf)
+	paint_status_bar(state, f.status_rect, buf)
 	if state.show_help { paint_help_popup(buf, f.area) }
 }
 
@@ -138,7 +138,7 @@ paint_files :: proc(state: ^App_State, buf: ^tui.Buffer) {
 	f := &state.frame
 	list := state.files_list
 	list.block = f.files_block
-	tui.list_render(list, buf, f.files_area, &state.files_state)
+	tui.list_render(list, buf, f.files_rect, &state.files_state)
 }
 
 @(private = "file")
@@ -147,10 +147,10 @@ paint_diff :: proc(state: ^App_State, buf: ^tui.Buffer) {
 	tui.paragraph_render(
 		tui.Paragraph{lines = state.diff.lines, block = f.diff_block, scroll = state.diff_scroll},
 		buf,
-		f.diff_area,
+		f.diff_rect,
 	)
 	// The thumb overlays the paragraph's right border column: after it.
-	tui.scrollbar_render(tui.scrollbar_default(), f.sb_state, buf, f.diff_area)
+	tui.scrollbar_render(tui.scrollbar_default(), f.sb_state, buf, f.diff_rect)
 }
 
 @(private = "file")

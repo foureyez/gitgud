@@ -89,11 +89,12 @@ test_keymap_defaults :: proc(t: ^testing.T) {
 	a, ok = tui.binding_find(km.bindings, {key = .Down})
 	testing.expect(t, ok && a == .Down)
 
-	// Navigation model: 1 / 2 pick the tab, Tab / Shift+Tab cycle the panes,
-	// Enter / Esc move focus in / out, Space acts.
+	// Navigation model: 1-4 jump to a pane, Tab / Shift+Tab cycle the panes,
+	// Enter / Esc move focus in / out, Space acts, z zooms the diff.
 	for c in ([]struct{ key: tui.Key_Event, want: Action }{
 		{{key = .Tab}, .Pane_Next}, {{key = .Back_Tab, mods = {.Shift}}, .Pane_Prev},
-		{{key = .Char, char = '1'}, .Tab_1}, {{key = .Char, char = '2'}, .Tab_2},
+		{{key = .Char, char = '1'}, .Pane_1}, {{key = .Char, char = '4'}, .Pane_4},
+		{{key = .Char, char = 'z'}, .Zoom},
 		{{key = .Enter}, .Focus_In}, {{key = .Escape}, .Focus_Out},
 		{{key = .Char, char = ' '}, .Activate},
 		{{key = .Left}, .Fold}, {{key = .Right}, .Unfold},
@@ -103,11 +104,11 @@ test_keymap_defaults :: proc(t: ^testing.T) {
 		testing.expect(t, found && got == c.want, key_display(c.key))
 	}
 
-	// Hints: first keys joined per group, e.g. "j/k" and "1-2".
+	// Hints: first keys joined per group, e.g. "j/k" and "1-4".
 	labels := make([dynamic]string, context.temp_allocator)
 	for h in km.hints { append(&labels, strings.concatenate({h.label, " ", h.desc}, context.temp_allocator)) }
 	testing.expect(t, strings.contains(strings.join(labels[:], "|", context.temp_allocator), "j/k move"))
-	testing.expect(t, strings.contains(strings.join(labels[:], "|", context.temp_allocator), "1-2 tab"))
+	testing.expect(t, strings.contains(strings.join(labels[:], "|", context.temp_allocator), "1-4 pane"))
 }
 
 @(test)
@@ -241,23 +242,26 @@ sample_refs :: proc() -> git.Ref_List {
 }
 
 @(test)
-test_tab_and_pane_keys :: proc(t: ^testing.T) {
+test_jump_to_panes :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
 	state := app_init()
 	defer app_destroy(&state)
-	testing.expect_value(t, active_tab(&state), Tab.Status)
-	apply_action(&state, .Tab_2)
-	testing.expect_value(t, active_tab(&state), Tab.Branches)
-	apply_action(&state, .Tab_2) // already there
-	testing.expect_value(t, active_tab(&state), Tab.Branches)
-	apply_action(&state, .Tab_1)
-	testing.expect_value(t, active_tab(&state), Tab.Status)
+	testing.expect_value(t, state.focus, Panel.Status)
+	for c in ([]struct{ a: Action, want: Panel }{
+		{.Pane_2, .Branches}, {.Pane_3, .Commits}, {.Pane_4, .Stash}, {.Pane_1, .Status},
+	}) {
+		apply_action(&state, c.a)
+		testing.expect_value(t, state.focus, c.want)
+	}
+	testing.expect_value(t, state.detail_from, Panel.Status)
 
-	// Switching tabs always lands on the upper list.
-	state.focus = .Detail
-	apply_action(&state, .Tab_2)
-	testing.expect_value(t, state.focus, Panel.List)
-	testing.expect(t, !state.stash_focus)
+	// The diff follows the focused list: a branch previews its tip commit.
+	apply_action(&state, .Pane_2)
+	testing.expect_value(t, detail_view_id(&state), View_Id.Commits)
+	apply_action(&state, .Pane_4)
+	testing.expect_value(t, detail_view_id(&state), View_Id.Stashes)
+	apply_action(&state, .Pane_1)
+	testing.expect_value(t, detail_view_id(&state), View_Id.Status)
 }
 
 @(test)
@@ -266,36 +270,24 @@ test_pane_cycling :: proc(t: ^testing.T) {
 	state := app_init()
 	defer app_destroy(&state)
 
-	// Status: Tab toggles changes <-> stashes and never lands on the diff.
-	testing.expect_value(t, state.focus, Panel.List)
-	apply_action(&state, .Pane_Next)
-	testing.expect_value(t, state.focus, Panel.Lower)
-	testing.expect_value(t, detail_view_id(&state), View_Id.Stashes) // the diff follows the stash list
-	apply_action(&state, .Pane_Next)
-	testing.expect_value(t, state.focus, Panel.List)
-	testing.expect_value(t, detail_view_id(&state), View_Id.Status)
-	apply_action(&state, .Pane_Prev) // Shift+Tab does the same with two lists
-	testing.expect_value(t, state.focus, Panel.Lower)
+	// Tab walks the four lists top to bottom and wraps; it never lands on the diff.
+	want := []Panel{.Branches, .Commits, .Stash, .Status, .Branches}
+	for p in want {
+		apply_action(&state, .Pane_Next)
+		testing.expect_value(t, state.focus, p)
+	}
+	// Shift+Tab walks back up.
 	apply_action(&state, .Pane_Prev)
-	testing.expect_value(t, state.focus, Panel.List)
+	testing.expect_value(t, state.focus, Panel.Status)
+	apply_action(&state, .Pane_Prev)
+	testing.expect_value(t, state.focus, Panel.Stash)
 
-	// The diff is reached with Enter, and Tab from it returns to the upper list.
+	// From the diff, Tab continues after the list the diff belongs to.
+	apply_action(&state, .Pane_1)
 	apply_action(&state, .Focus_In)
 	testing.expect_value(t, state.focus, Panel.Detail)
 	apply_action(&state, .Pane_Next)
-	testing.expect_value(t, state.focus, Panel.List)
-
-	// Branches: refs <-> commits.
-	select_tab(&state, .Branches)
-	apply_action(&state, .Pane_Next)
-	testing.expect_value(t, state.focus, Panel.Lower)
-	testing.expect_value(t, detail_view_id(&state), View_Id.Commits)
-	apply_action(&state, .Pane_Next)
-	testing.expect_value(t, state.focus, Panel.List)
-	for _ in 0 ..< 5 { // however often it is pressed, focus stays on the left
-		apply_action(&state, .Pane_Next)
-		testing.expect(t, state.focus != .Detail)
-	}
+	testing.expect_value(t, state.focus, Panel.Branches)
 }
 
 @(test)
@@ -304,32 +296,103 @@ test_focus_in_out :: proc(t: ^testing.T) {
 	state := app_init()
 	defer app_destroy(&state)
 
-	// Status / Stash: list -> diff -> back.
-	apply_action(&state, .Focus_In)
-	testing.expect_value(t, state.focus, Panel.Detail)
-	apply_action(&state, .Focus_In) // already innermost
-	testing.expect_value(t, state.focus, Panel.Detail)
-	apply_action(&state, .Focus_Out)
-	testing.expect_value(t, state.focus, Panel.List)
-	apply_action(&state, .Focus_Out) // already outermost
-	testing.expect_value(t, state.focus, Panel.List)
+	// Status / Stash / Commits: Enter goes to the diff, Esc returns.
+	for p in ([]Panel{.Status, .Stash, .Commits}) {
+		set_focus(&state, p)
+		apply_action(&state, .Focus_In)
+		testing.expect_value(t, state.focus, Panel.Detail)
+		apply_action(&state, .Focus_In) // already innermost
+		testing.expect_value(t, state.focus, Panel.Detail)
+		apply_action(&state, .Focus_Out)
+		testing.expect_value(t, state.focus, p)
+	}
+	set_focus(&state, .Status)
+	apply_action(&state, .Focus_Out) // nothing to go back to
+	testing.expect_value(t, state.focus, Panel.Status)
 
-	// Branches: refs -> commits (starting at the latest) -> diff, and back out the same way.
-	select_tab(&state, .Branches)
-	apply_action(&state, .Focus_In) // nothing loaded: nothing to focus
-	testing.expect_value(t, state.focus, Panel.List)
+	// Branches: Enter drills into that ref's commits (latest first), then the diff.
+	set_focus(&state, .Branches)
+	apply_action(&state, .Focus_In) // nothing loaded: nothing to enter
+	testing.expect_value(t, state.focus, Panel.Branches)
 	view_set_source(&state.views[.Branches], sample_refs())
 	cv := &state.views[.Commits]
 	cv.list_state.selected = 7
 	apply_action(&state, .Focus_In)
-	testing.expect_value(t, state.focus, Panel.Lower)
+	testing.expect_value(t, state.focus, Panel.Commits)
 	testing.expect_value(t, cv.list_state.selected, 0)
 	apply_action(&state, .Focus_In)
 	testing.expect_value(t, state.focus, Panel.Detail)
 	apply_action(&state, .Focus_Out)
-	testing.expect_value(t, state.focus, Panel.Lower)
+	testing.expect_value(t, state.focus, Panel.Commits)
 	apply_action(&state, .Focus_Out)
-	testing.expect_value(t, state.focus, Panel.List)
+	testing.expect_value(t, state.focus, Panel.Branches)
+}
+
+@(test)
+test_zoom :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	state := app_init()
+	defer app_destroy(&state)
+	set_focus(&state, .Stash)
+	apply_action(&state, .Zoom)
+	testing.expect(t, state.zoom)
+	testing.expect_value(t, state.focus, Panel.Detail)
+	testing.expect_value(t, detail_view_id(&state), View_Id.Stashes) // still the stash's patch
+
+	apply_action(&state, .Zoom) // toggles back to the list we came from
+	testing.expect(t, !state.zoom)
+	testing.expect_value(t, state.focus, Panel.Stash)
+
+	// Moving to any list pane also leaves zoom.
+	apply_action(&state, .Zoom)
+	apply_action(&state, .Pane_2)
+	testing.expect(t, !state.zoom)
+	testing.expect_value(t, state.focus, Panel.Branches)
+	apply_action(&state, .Zoom)
+	apply_action(&state, .Focus_Out) // Esc
+	testing.expect(t, !state.zoom)
+	testing.expect_value(t, state.focus, Panel.Branches)
+}
+
+@(test)
+test_action_context :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	state := app_init()
+	defer app_destroy(&state)
+	state.views[.Status].tree = true
+
+	// Status: stage / commit / fold apply; push, pull and the refs tab do not.
+	for a in ([]Action{.Commit, .Stage_All, .Activate, .Fold, .Unfold}) { testing.expect(t, action_available(&state, a)) }
+	for a in ([]Action{.Push, .Pull, .Sub_Next}) { testing.expect(t, !action_available(&state, a)) }
+	testing.expect(t, !action_available(&state, .Focus_Out))
+
+	// Branches: the opposite, and Space (checkout) needs the Branches pane itself.
+	set_focus(&state, .Branches)
+	for a in ([]Action{.Push, .Pull, .Sub_Next, .Activate}) { testing.expect(t, action_available(&state, a)) }
+	for a in ([]Action{.Commit, .Stage_All, .Fold}) { testing.expect(t, !action_available(&state, a)) }
+	set_focus(&state, .Commits)
+	testing.expect(t, action_available(&state, .Push))
+	testing.expect(t, !action_available(&state, .Activate)) // commits have no primary action yet
+	testing.expect(t, action_available(&state, .Focus_Out))
+
+	// In the diff, the context is the list it belongs to.
+	set_focus(&state, .Stash)
+	apply_action(&state, .Focus_In)
+	testing.expect_value(t, context_pane(&state), Panel.Stash)
+	testing.expect(t, !action_available(&state, .Commit))
+	testing.expect(t, !action_available(&state, .Focus_In))
+	set_focus(&state, .Status)
+	apply_action(&state, .Focus_In)
+	testing.expect(t, action_available(&state, .Activate)) // Space still stages while reading the diff
+
+	// The Branches / Tags switch.
+	set_focus(&state, .Branches)
+	testing.expect_value(t, ref_view_id(&state), View_Id.Branches)
+	apply_action(&state, .Sub_Next)
+	testing.expect_value(t, ref_view_id(&state), View_Id.Tags)
+	testing.expect_value(t, pane_view_id(&state, .Branches), View_Id.Tags)
+	apply_action(&state, .Sub_Prev)
+	testing.expect_value(t, ref_view_id(&state), View_Id.Branches)
 }
 
 @(test)
@@ -353,8 +416,12 @@ test_fold_unfold_keys :: proc(t: ^testing.T) {
 	testing.expect_value(t, len(status.items), total)
 	testing.expect(t, folded < total)
 
-	// On a file row, fold keys do nothing.
+	// On a file row, fold keys do nothing; neither do they in other panes.
 	status.list_state.selected = 2
+	apply_action(&state, .Fold)
+	testing.expect_value(t, len(status.items), total)
+	status.list_state.selected = 0
+	set_focus(&state, .Branches)
 	apply_action(&state, .Fold)
 	testing.expect_value(t, len(status.items), total)
 }
@@ -381,50 +448,109 @@ test_stage_all_decision :: proc(t: ^testing.T) {
 }
 
 @(test)
-test_status_two_lists :: proc(t: ^testing.T) {
+test_pane_heights :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
 	state := app_init()
 	defer app_destroy(&state)
+	state.frame = {}
 
-	// Status tab: changes feed the diff until the stash list is focused.
-	testing.expect_value(t, detail_view_id(&state), View_Id.Status)
-	testing.expect_value(t, lower_view_id(&state), View_Id.Stashes)
-	apply_action(&state, .Sub_Next) // [ / ] switch between the two lists
-	testing.expect_value(t, state.focus, Panel.Lower)
-	testing.expect_value(t, detail_view_id(&state), View_Id.Stashes)
-	testing.expect(t, focused_view(&state) == &state.views[.Stashes])
+	// The focused pane takes what the others leave; the others keep a few rows.
+	for focus in ([]Panel{.Status, .Branches, .Commits, .Stash}) {
+		set_focus(&state, focus)
+		cs := pane_constraints(&state, 40)
+		total := 0
+		for c, i in cs {
+			if Panel(i) == focus {
+				_, is_fill := c.(tui.Fill)
+				testing.expect(t, is_fill)
+			} else {
+				l, is_len := c.(tui.Length)
+				testing.expect(t, is_len && l >= 4)
+				total += int(l)
+			}
+		}
+		testing.expect(t, 40 - total >= 6) // the focused pane keeps real room
+	}
 
-	// Enter goes to the diff, which keeps showing the stash; Esc returns to the stash list.
-	apply_action(&state, .Focus_In)
-	testing.expect_value(t, state.focus, Panel.Detail)
-	testing.expect_value(t, detail_view_id(&state), View_Id.Stashes)
-	apply_action(&state, .Focus_Out)
-	testing.expect_value(t, state.focus, Panel.Lower)
-	apply_action(&state, .Focus_Out)
-	testing.expect_value(t, state.focus, Panel.List)
-	testing.expect_value(t, detail_view_id(&state), View_Id.Status)
+	// weight 1 = equal-ish; a short terminal falls back to equal shares.
+	state.focus_weight = 1
+	set_focus(&state, .Status)
+	_, first_is_fill := pane_constraints(&state, 40)[0].(tui.Fill)
+	testing.expect(t, first_is_fill)
+	for c in pane_constraints(&state, 10) {
+		_, ok := c.(tui.Fill)
+		testing.expect(t, ok)
+	}
+}
 
-	// Back to the changes with the same key; from the diff of a change, Esc returns to the changes.
-	apply_action(&state, .Sub_Prev)
-	testing.expect_value(t, state.focus, Panel.Lower)
-	apply_action(&state, .Sub_Prev)
-	testing.expect_value(t, state.focus, Panel.List)
-	apply_action(&state, .Focus_In)
-	apply_action(&state, .Focus_Out)
-	testing.expect_value(t, state.focus, Panel.List)
+@(test)
+test_layout_config :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	cfg := config_parse("left_width = 50\nfocus_weight = 5\n", {left_width = 38, focus_weight = 3})
+	defer config_destroy(&cfg)
+	testing.expect_value(t, cfg.left_width, 50)
+	testing.expect_value(t, cfg.focus_weight, 5)
+	testing.expect_value(t, len(cfg.warnings), 0)
 
-	// The primary action stages from the changes pane only; fold keys ignore the stash pane.
-	apply_action(&state, .Sub_Next)
-	testing.expect_value(t, state.focus, Panel.Lower)
-	apply_action(&state, .Activate)
-	testing.expect_value(t, len(state.activity), 0) // nothing was started
+	bad := config_parse("left_width = 5\nfocus_weight = lots\nleft_width = 90\n", {left_width = 38, focus_weight = 3})
+	defer config_destroy(&bad)
+	testing.expect_value(t, bad.left_width, 38) // out-of-range values keep the default
+	testing.expect_value(t, bad.focus_weight, 3)
+	testing.expect_value(t, len(bad.warnings), 3)
+}
 
-	// On Branches the same keys flip refs / tags instead of changing focus.
-	select_tab(&state, .Branches)
-	testing.expect_value(t, list_view_id(&state), View_Id.Branches)
-	apply_action(&state, .Sub_Next)
-	testing.expect_value(t, list_view_id(&state), View_Id.Tags)
-	testing.expect_value(t, state.focus, Panel.List)
-	apply_action(&state, .Sub_Prev)
-	testing.expect_value(t, list_view_id(&state), View_Id.Branches)
+@(test)
+test_layout_geometry :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	state := app_init()
+	defer app_destroy(&state)
+	buf := tui.buffer_new(tui.Rect{0, 0, 100, 40})
+	defer tui.buffer_free(&buf)
+
+	// Four lists stack top to bottom with no gaps; the diff fills the right.
+	render(&state, &buf)
+	f := &state.frame
+	for p in ([]Panel{.Status, .Branches, .Commits, .Stash}) {
+		testing.expect(t, f.rects[p].width == f.rects[.Status].width)
+	}
+	testing.expect_value(t, f.rects[.Branches].y, f.rects[.Status].y + f.rects[.Status].height)
+	testing.expect_value(t, f.rects[.Commits].y, f.rects[.Branches].y + f.rects[.Branches].height)
+	testing.expect_value(t, f.rects[.Stash].y, f.rects[.Commits].y + f.rects[.Commits].height)
+	testing.expect_value(t, f.rects[.Detail].x, f.rects[.Status].x + f.rects[.Status].width)
+	testing.expect(t, f.rects[.Status].width >= 36 && f.rects[.Status].width <= 40) // 38% of the 98 inner columns
+
+	// The focused pane is the tallest and the column is filled exactly.
+	for focus in ([]Panel{.Status, .Branches, .Commits, .Stash}) {
+		set_focus(&state, focus)
+		render(&state, &buf)
+		total := 0
+		for p in ([]Panel{.Status, .Branches, .Commits, .Stash}) {
+			total += int(f.rects[p].height)
+			if p != focus { testing.expect(t, f.rects[focus].height > f.rects[p].height, PANE_NAMES[p]) }
+			testing.expect(t, f.rects[p].height >= 4, PANE_NAMES[p])
+		}
+		testing.expect_value(t, total, int(f.rects[.Detail].height))
+	}
+
+	// left_width and focus_weight are honoured.
+	state.left_width = 60
+	state.focus_weight = 1
+	set_focus(&state, .Status)
+	render(&state, &buf)
+	testing.expect(t, f.rects[.Status].width >= 58 && f.rects[.Status].width <= 60)
+	testing.expect(t, f.rects[.Status].height - f.rects[.Branches].height <= 3) // weight 1: nearly equal
+
+	// Zoom hands the whole content area to the diff.
+	state.left_width = 38
+	apply_action(&state, .Zoom)
+	render(&state, &buf)
+	testing.expect(t, tui.rect_is_empty(f.rects[.Status]) && tui.rect_is_empty(f.rects[.Stash]))
+	testing.expect_value(t, f.rects[.Detail].width, 98)
+
+	// A tiny terminal still lays out without panicking (and shares height equally).
+	apply_action(&state, .Zoom)
+	small := tui.buffer_new(tui.Rect{0, 0, 40, 12})
+	defer tui.buffer_free(&small)
+	render(&state, &small)
+	testing.expect(t, f.rects[.Status].height >= 1)
 }

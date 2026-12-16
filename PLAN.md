@@ -216,16 +216,16 @@ detail requests, stale results dropped by sequence number.
 
 | File | Responsibility |
 |------|---------------|
-| `views.odin`    | `Tab` (Status = changes + stashes, Branches = refs + commits), `Ref_Tab` (Branches, Tags), `View_Id`, `View` per data view (rows, selection, detail), selection kept across reloads by key |
+| `views.odin`    | `Ref_Tab` (Branches, Tags), `View_Id`, `View` per data view (rows, selection, detail), selection kept across reloads by key |
 | `tasks.odin`    | `Job`/`Result`, `spawn`, worker: runs git, parses, colours and indexes off the UI thread |
 | `diffcolor.odin`| Diff line styling |
 | `state.odin`    | Bindings, `app_tick` (resolve repo → lazy load → coalesced detail request), result handlers |
 
-The Branches tab is one screen: refs (top-left, Branches|Tags), commits of the selected ref (bottom-left), diff of the selected commit (right). `Space` on a local branch switches, on a tag checks out detached, on a remote branch asks to create a tracking branch; failures show git's message in a dialog.
+The UI is a single lazygit-style screen: four lists stacked on the left (1 Status, 2 Branches, 3 Commits, 4 Stash; the focused one is taller) and the diff on the right (`z` makes it full-screen). Commits shows the branch or tag selected in Branches. `Space` on a local branch switches, on a tag checks out detached, on a remote branch asks to create a tracking branch; failures show git's message in a dialog. `left_width` / `focus_weight` tune the layout.
 
-Status tab: `status_view = tree|flat` in config; in tree view `Space` on a folder stages/unstages everything inside it and `←`/`→` fold it.
+Status pane: `status_view = tree|flat` in config; in tree view `Space` on a folder stages/unstages everything inside it and `←`/`→` fold it.
 
-Keys: `1`/`2` tabs, `Tab`/`Shift+Tab` panes, `Enter`/`Esc` focus in/out, `[`/`]` refs/tags, `Space` act (stage / checkout), `a` stage all, `j/k` move, `r` refresh the active tab, `?` help.
+Keys: `1`-`4` panes, `Tab`/`Shift+Tab` next/previous list, `Enter`/`Esc` focus in/out, `[`/`]` branches/tags, `z` zoom, `Space` act (stage / checkout), `a` stage all, `j/k` move, `r` refresh all, `?` help.
 
 Commit (`c`, form with subject + description), push (`P`) and pull (`p`, `pull_strategy`) run as background jobs, and every key is remappable via `key.<action>` config lines.
 

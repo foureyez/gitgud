@@ -34,25 +34,20 @@ STYLE_CONFLICT  :: tui.Style{fg = .Red, mods = {.Bold}}
 // Frame is the computed geometry of one frame: every rect, block and derived
 // value a paint step needs. compute_frame produces it; render_frame paints it.
 Frame :: struct {
-	// Rects: where things go.
-	area:              tui.Rect,
-	tab_rect:          tui.Rect,
-	subtab_rect:       tui.Rect, // Refs / Tags bar inside the list pane (Branches tab only)
-	list_rect:         tui.Rect, // outer rect of the main list pane
-	list_inner_rect:   tui.Rect, // where the list rows are drawn
-	lower_rect:        tui.Rect, // the lower list: stashes (Status) or commits (Branches)
-	lower_inner_rect:  tui.Rect,
-	detail_rect:       tui.Rect,
-	status_rect:       tui.Rect,
+	area:          tui.Rect,
+	status_rect:   tui.Rect, // the key-hint bar at the bottom
 
-	// Blocks: border + title for the panes that have one.
-	outer_block:       tui.Block,
-	list_block:        tui.Block,
-	lower_block:       tui.Block,
-	detail_block:      tui.Block,
+	// Per pane: outer rect, where its rows go, and its border + title.
+	// Left panes are empty while the diff is zoomed.
+	rects:         [Panel]tui.Rect,
+	inners:        [Panel]tui.Rect,
+	blocks:        [Panel]tui.Block,
+	outer_block:   tui.Block,
 
-	diff_height:       int, // visible rows of the detail pane
-	sb_state:          tui.Scrollbar_State,
+	ref_tab_rects: [Ref_Tab]tui.Rect, // the clickable "Branches · Tags" labels in the Branches title
+
+	diff_height:   int, // visible rows of the detail pane
+	sb_state:      tui.Scrollbar_State,
 }
 
 // render draws the whole UI for `state` into `buf` in two phases:
@@ -80,7 +75,6 @@ compute_frame :: proc(state: ^App_State, area: tui.Rect) {
 	f := &state.frame
 	f^ = {}
 	f.area = area
-	tab := active_tab(state)
 
 	// ── Outer frame (title + border)
 	f.outer_block = tui.Block {
@@ -91,49 +85,42 @@ compute_frame :: proc(state: ^App_State, area: tui.Rect) {
 	}
 	inner := tui.block_inner(f.outer_block, area)
 
-	// ── Vertical split: tab bar | content | status bar
+	// ── Vertical split: content | key-hint bar
 	v_rects := tui.layout_split(
-		tui.layout_vertical({tui.Length(1), tui.Fill(1), tui.Length(1)}),
+		tui.layout_vertical({tui.Fill(1), tui.Length(1)}),
 		inner,
 		context.temp_allocator,
 	)
-	f.tab_rect = v_rects[0]
-	content := v_rects[1]
-	f.status_rect = v_rects[2]
+	content := v_rects[0]
+	f.status_rect = v_rects[1]
 
-	// ── Horizontal split: left column | detail. The left column is two lists
-	// stacked: changes over stashes (Status) or refs over commits (Branches).
-	h_rects := tui.layout_split(
-		tui.layout_horizontal([]tui.Constraint{tui.Percentage(38), tui.Fill(1)}),
-		content,
-		context.temp_allocator,
-	)
-	left := h_rects[0]
-	f.detail_rect = h_rects[1]
-	upper_share := tui.Percentage(50) if tab == .Branches else tui.Percentage(65)
-	l_rects := tui.layout_split(
-		tui.layout_vertical([]tui.Constraint{upper_share, tui.Fill(1)}),
-		left,
-		context.temp_allocator,
-	)
-	f.list_rect, f.lower_rect = l_rects[0], l_rects[1]
-
-	// ── Blocks (focused panes draw a thick cyan border)
-	lid, did := list_view_id(state), detail_view_id(state)
-	list_title := LIST_TITLES[lid]
-	f.list_block = pane_block(list_title, state.focus == .List)
-	f.detail_block = pane_block(DETAIL_TITLES[did], state.focus == .Detail)
-	f.lower_block = pane_block(commits_title(state) if tab == .Branches else LIST_TITLES[.Stashes], state.focus == .Lower)
-
-	// ── Inner rects. The refs pane spends its first row on the Branches / Tags bar.
-	f.list_inner_rect = tui.block_inner(f.list_block, f.list_rect)
-	if tab == .Branches && f.list_inner_rect.height > 0 {
-		f.subtab_rect = tui.Rect{f.list_inner_rect.x, f.list_inner_rect.y, f.list_inner_rect.width, 1}
-		f.list_inner_rect.y += 1
-		f.list_inner_rect.height -= 1
+	// ── Content: four stacked lists on the left, the diff on the right. The
+	// focused list is taller than the others (an accordion, as in lazygit).
+	if state.zoom {
+		f.rects[.Detail] = content
+	} else {
+		h_rects := tui.layout_split(
+			tui.layout_horizontal([]tui.Constraint{tui.Percentage(u16(clamp(state.left_width, 15, 85))), tui.Fill(1)}),
+			content,
+			context.temp_allocator,
+		)
+		f.rects[.Detail] = h_rects[1]
+		rows := tui.layout_split(tui.layout_vertical(pane_constraints(state, int(h_rects[0].height))), h_rects[0], context.temp_allocator)
+		for p in Panel {
+			if p != .Detail { f.rects[p] = rows[int(p)] }
+		}
 	}
-	f.lower_inner_rect = tui.block_inner(f.lower_block, f.lower_rect)
-	f.diff_height = int(tui.block_inner(f.detail_block, f.detail_rect).height)
+
+	// ── Blocks (the focused pane draws a thick cyan border) and inner rects.
+	did := detail_view_id(state)
+	f.blocks[.Status] = pane_block(pane_title(state, .Status, ""), state.focus == .Status)
+	f.blocks[.Branches] = pane_block("", state.focus == .Branches) // the title is drawn by paint_refs_title
+	f.blocks[.Commits] = pane_block(pane_title(state, .Commits, commits_suffix(state)), state.focus == .Commits)
+	f.blocks[.Stash] = pane_block(pane_title(state, .Stash, ""), state.focus == .Stash)
+	f.blocks[.Detail] = pane_block(DETAIL_TITLES[did], state.focus == .Detail)
+	for p in Panel { f.inners[p] = tui.block_inner(f.blocks[p], f.rects[p]) }
+	f.diff_height = int(f.inners[.Detail].height)
+	layout_refs_title(state)
 
 	// Keep the scroll offset within the content (also after a resize).
 	dv := detail_view(state)
@@ -145,31 +132,102 @@ compute_frame :: proc(state: ^App_State, area: tui.Rect) {
 	}
 }
 
-// commits_title names the ref whose log the commit pane shows.
+// pane_constraints splits the left column's height between the four lists:
+// the pane in focus takes what the others leave, and the others get
+// `height / (weight + 3)` rows (at least 4: a border pair and two rows).
+pane_constraints :: proc(state: ^App_State, height: int) -> []tui.Constraint {
+	cs := make([]tui.Constraint, 4, context.temp_allocator)
+	if height < 14 { // too short for an accordion: share equally
+		for &c in cs { c = tui.Fill(1) }
+		return cs
+	}
+	small := max(height / (clamp(state.focus_weight, 1, 10) + 3), 4)
+	if height - 3 * small < 6 { small = max((height - 6) / 3, 3) }
+	focused := context_pane(state)
+	for &c, i in cs { c = tui.Fill(1) if Panel(i) == focused else tui.Length(u16(small)) }
+	return cs
+}
+
+// pane_title is " <jump key> Name<suffix> "; the key is whatever pane_N is
+// bound to, so the title always shows how to reach the pane.
 @(private = "file")
-commits_title :: proc(state: ^App_State) -> string {
+pane_title :: proc(state: ^App_State, p: Panel, suffix: string) -> string {
+	if key := pane_key(state, p); key != "" { return fmt.tprintf(" %s %s%s ", key, PANE_NAMES[p], suffix) }
+	return fmt.tprintf(" %s%s ", PANE_NAMES[p], suffix)
+}
+
+@(private = "file")
+pane_key :: proc(state: ^App_State, p: Panel) -> string {
+	if p == .Detail { return "" }
+	keys := state.keymap.keys[Action(int(Action.Pane_1) + int(p))]
+	return key_display(keys[0]) if len(keys) > 0 else ""
+}
+
+// commits_suffix names the ref whose log the Commits pane shows: " · main".
+@(private = "file")
+commits_suffix :: proc(state: ^App_State) -> string {
 	ref := state.views[.Commits].list_ref
 	for prefix in ([]string{"refs/heads/", "refs/remotes/", "refs/tags/"}) {
-		if len(ref) > len(prefix) && ref[:len(prefix)] == prefix {
-			return fmt.tprintf(" Commits · %s ", ref[len(prefix):])
-		}
+		if len(ref) > len(prefix) && ref[:len(prefix)] == prefix { return fmt.tprintf(" · %s", ref[len(prefix):]) }
 	}
-	return " Commits "
+	return ""
+}
+
+// layout_refs_title positions the "Branches · Tags" labels drawn into the top
+// border of the Branches pane (and stores their rects for mouse clicks).
+@(private = "file")
+layout_refs_title :: proc(state: ^App_State) {
+	f := &state.frame
+	rect := f.rects[.Branches]
+	if rect.width < 24 || rect.height < 2 { return }
+	x := rect.x + 2
+	if key := pane_key(state, .Branches); key != "" { x += u16(tui.string_width(key)) + 2 } else { x += 1 }
+	for t in Ref_Tab {
+		w := u16(tui.string_width(REF_TAB_NAMES[t]))
+		f.ref_tab_rects[t] = tui.Rect{x, rect.y, w, 1}
+		x += w + 3 // " · "
+	}
+}
+
+@(private = "file")
+REF_TAB_NAMES := [Ref_Tab]string {
+	.Branches = "Branches",
+	.Tags     = "Tags",
+}
+
+// paint_refs_title writes " 2 Branches · Tags " into the Branches border, the
+// active tab highlighted: tabs live in the title, so they cost no row.
+@(private = "file")
+paint_refs_title :: proc(state: ^App_State, buf: ^tui.Buffer) {
+	f := &state.frame
+	rect := f.rects[.Branches]
+	if rect.width < 24 || rect.height < 2 { return }
+	// Same position as a Block title: a space after the corner, then " title ".
+	x := tui.buffer_set_string(buf, rect.x + 1, rect.y, "  ", STYLE_BORDER)
+	if key := pane_key(state, .Branches); key != "" {
+		x = tui.buffer_set_string(buf, x, rect.y, key, STYLE_TITLE)
+		x = tui.buffer_set_string(buf, x, rect.y, " ", STYLE_BORDER)
+	}
+	for t in Ref_Tab {
+		style := STYLE_TITLE if t == state.refs_tab else STYLE_STATUS
+		x = tui.buffer_set_string(buf, x, rect.y, REF_TAB_NAMES[t], style)
+		if t != max(Ref_Tab) { x = tui.buffer_set_string(buf, x, rect.y, " · ", STYLE_STATUS) }
+	}
+	tui.buffer_set_string(buf, x, rect.y, " ", STYLE_BORDER)
 }
 
 // render_frame paints the frame back-to-front. Panes draw disjoint rects, so
 // their order is free; where areas overlap later wins, so each pane proc keeps
-// its own overlays (the scrollbar over the detail border) and popups paint last.
+// its own overlays (the scrollbar over the diff border) and popups paint last.
 @(private = "file")
 render_frame :: proc(state: ^App_State, buf: ^tui.Buffer) {
 	f := &state.frame
 	tui.block_render(f.outer_block, buf, f.area)
-	tui.tabs_render(state.tabs, buf, f.tab_rect, &state.tabs_state)
-
-	lid := list_view_id(state)
-	paint_list(state, buf, lid, f.list_block, f.list_rect, f.list_inner_rect)
-	if active_tab(state) == .Branches { tui.tabs_render(state.subtabs, buf, f.subtab_rect, &state.subtabs_state) }
-	paint_list(state, buf, lower_view_id(state), f.lower_block, f.lower_rect, f.lower_inner_rect)
+	for p in Panel {
+		if p == .Detail { continue }
+		paint_list(state, buf, pane_view_id(state, p), f.blocks[p], f.rects[p], f.inners[p])
+	}
+	paint_refs_title(state, buf)
 	paint_detail(state, buf)
 	paint_status_bar(state, f.status_rect, buf)
 
@@ -195,12 +253,12 @@ paint_detail :: proc(state: ^App_State, buf: ^tui.Buffer) {
 	f := &state.frame
 	dv := detail_view(state)
 	tui.paragraph_render(
-		tui.Paragraph{lines = dv.detail.lines, block = f.detail_block, scroll = dv.detail_scroll},
+		tui.Paragraph{lines = dv.detail.lines, block = f.blocks[.Detail], scroll = dv.detail_scroll},
 		buf,
-		f.detail_rect,
+		f.rects[.Detail],
 	)
 	// The thumb overlays the paragraph's right border column: after it.
-	tui.scrollbar_render(tui.scrollbar_default(), f.sb_state, buf, f.detail_rect)
+	tui.scrollbar_render(tui.scrollbar_default(), f.sb_state, buf, f.rects[.Detail])
 }
 
 @(private = "file")
@@ -362,31 +420,17 @@ COMMIT_HINTS := []Binding {
 }
 
 // hint_bindings returns the bindings worth advertising right now: a dialog's
-// own keys while it is open, otherwise the configured hints that apply to
-// this tab. Allocated from the frame's temp allocator.
+// own keys while it is open, otherwise the configured hints that apply here
+// (the same test apply_action uses). Allocated from the frame's temp allocator.
 @(private = "file")
 hint_bindings :: proc(state: ^App_State) -> []Binding {
 	if state.modal.kind == .Commit { return COMMIT_HINTS }
 	if state.modal.kind != .None || state.show_help { return key_bindings(state) }
-	tab := active_tab(state)
 	out := make([dynamic]Binding, 0, len(state.keymap.hints), context.temp_allocator)
 	for h_ in state.keymap.hints {
 		h := h_
-		#partial switch h.action {
-		case .Sub_Prev: h.desc = "refs/tags" if tab == .Branches else "list"
-		case .Commit, .Stage_All: if tab != .Status { continue }
-		case .Push, .Pull: if tab != .Branches { continue }
-		case .Fold: if tab != .Status || !state.views[.Status].tree || state.focus == .Lower { continue }
-		case .Focus_In: if state.focus == .Detail { continue }
-		case .Focus_Out: if state.focus == .List { continue }
-		case .Activate:
-			switch tab {
-			case .Status:
-				if state.focus == .Lower { continue }
-				h.desc = "stage"
-			case .Branches: if state.focus != .List { continue } // "checkout"
-			}
-		}
+		if !action_available(state, h.action) { continue }
+		if h.action == .Activate { h.desc = "stage" if context_pane(state) == .Status else "checkout" }
 		append(&out, h)
 	}
 	return out[:]

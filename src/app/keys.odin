@@ -17,14 +17,17 @@ Key_Info :: struct {
 
 KEY_INFO := #partial [Action]Key_Info {
 	.Quit        = {"quit", "quit", "q, ctrl+c"},
-	.Tab_1       = {"tab_1", "go to tab 1 (Status)", "1"},
-	.Tab_2       = {"tab_2", "go to tab 2 (Branches)", "2"},
-	.Pane_Next   = {"pane_next", "switch between the upper and lower list", "tab"},
-	.Pane_Prev   = {"pane_prev", "switch between the upper and lower list", "backtab"},
+	.Pane_1      = {"pane_1", "focus pane 1 (Status)", "1"},
+	.Pane_2      = {"pane_2", "focus pane 2 (Branches)", "2"},
+	.Pane_3      = {"pane_3", "focus pane 3 (Commits)", "3"},
+	.Pane_4      = {"pane_4", "focus pane 4 (Stash)", "4"},
+	.Pane_Next   = {"pane_next", "focus the next pane", "tab"},
+	.Pane_Prev   = {"pane_prev", "focus the previous pane", "backtab"},
+	.Zoom        = {"zoom", "toggle the full-screen diff", "z"},
 	.Focus_In    = {"focus_in", "move focus right / into the diff", "enter"},
 	.Focus_Out   = {"focus_out", "move focus back", "esc"},
-	.Sub_Prev    = {"list_prev", "previous list (Status: changes/stashes, Branches: branches/tags)", "["},
-	.Sub_Next    = {"list_next", "next list (Status: changes/stashes, Branches: branches/tags)", "]"},
+	.Sub_Prev    = {"refs_prev", "Branches pane: previous tab (branches / tags)", "["},
+	.Sub_Next    = {"refs_next", "Branches pane: next tab (branches / tags)", "]"},
 	.Up          = {"up", "move up", "k, up"},
 	.Down        = {"down", "move down", "j, down"},
 	.Page_Up     = {"page_up", "page up", "pgup"},
@@ -55,18 +58,18 @@ Hint_Group :: struct {
 HINT_GROUPS := []Hint_Group {
 	{{.Help}, "help", ""},
 	{{.Quit}, "quit", ""},
-	{{.Tab_1, .Tab_2}, "tab", "-"},
-	{{.Pane_Next}, "list", ""}, // Shift+Tab does the same (help popup)
+	{{.Pane_1, .Pane_4}, "pane", "-"},
 	{{.Down, .Up}, "move", "/"},
 	{{.Focus_In}, "open", ""},
 	{{.Focus_Out}, "back", ""},
-	{{.Activate}, "checkout", ""}, // description follows the tab (see hint_bindings)
+	{{.Activate}, "checkout", ""}, // description follows the pane (see hint_bindings)
 	{{.Stage_All}, "stage all", ""},
 	{{.Commit}, "commit", ""},
 	{{.Push}, "push", ""},
 	{{.Pull}, "pull", ""},
 	{{.Fold, .Unfold}, "fold", "/"},
 	{{.Sub_Prev, .Sub_Next}, "refs/tags", " "},
+	{{.Zoom}, "zoom", ""},
 	{{.Refresh}, "refresh", ""},
 }
 

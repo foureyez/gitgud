@@ -45,22 +45,31 @@ These are the defaults; **every key is configurable** (see below).
 
 | Key         | Action                      |
 |-------------|-----------------------------|
-| `1` / `2`   | Go to the Status / Branches tab |
-| `Tab` / `Shift+Tab` | Switch between the two stacked lists on the left (changes ↔ stashes, refs ↔ commits) |
-| `Enter`     | Move focus inward to the diff on the right (on Branches, refs → that ref's commits at the latest one → commit diff): Status (changes or stashes) → diff; Branches refs → that ref's commits (latest first) → commit diff |
+| `1` – `4`   | Focus the Status / Branches / Commits / Stash pane (the number is shown in each title) |
+| `Tab` / `Shift+Tab` | Focus the next / previous list pane (never the diff) |
+| `Enter`     | Move focus inward: any list → the diff on the right; Branches → that branch's commits (latest first), then `Enter` again → the diff |
 | `Esc`       | Move focus back out         |
 | `j` / `↓`, `k` / `↑` | Move down / up in the focused pane (scrolls the diff when it has focus) |
 | `PgUp` / `PgDn`, `g` / `G` | Page, top / bottom |
 | `Space`     | The action: Status — stage / unstage the selection (a folder in tree view stages everything inside it); Branches — switch to a local branch, check out a tag (detached), or create a tracking branch from a remote one (asks first) |
-| `a`         | Status tab: stage everything, or unstage everything when it is all staged |
-| `←` / `→`   | Status tab (tree view): fold / unfold the selected folder |
-| `c`         | Status tab: commit the staged changes (opens the commit form) |
-| `P` / `p`   | Branches tab: push / pull the checked-out branch |
-| `[` / `]`   | Switch list: Status — changes ↔ stashes (the diff follows the focused list); Branches — refs pane Branches ↔ Tags |
-| `r`         | Reload the active list (runs git in the background) |
+| `a`         | Status: stage everything, or unstage everything when it is all staged |
+| `←` / `→`   | Status (tree view): fold / unfold the selected folder |
+| `c`         | Status: commit the staged changes (opens the commit form) |
+| `P` / `p`   | Branches / Commits: push / pull the checked-out branch |
+| `[` / `]`   | Branches: switch between branches and tags |
+| `z`         | Toggle the full-screen diff |
+| `r`         | Reload every list (runs git in the background) |
 | `?`         | Keybinding help (scrolls with `j`/`k`) |
 | `Ctrl+Z`    | Suspend to the shell        |
 | `q` / `Ctrl+C` | Quit                     |
+
+The screen is one view, laid out like lazygit: four lists stacked on the left (**1 Status**,
+**2 Branches**, **3 Commits**, **4 Stash**) and the diff on the right. The focused list grows
+(an accordion) and the others shrink to a few rows. The diff shows whatever the focused list
+has selected: a changed file, a branch's latest commit, a commit, or a stash. The Commits pane
+lists the commits of the branch (or tag) selected in Branches. Branches shows local branches,
+then remote ones; `[`/`]` or a click on the title switches to tags. Only keys that apply to the
+focused pane appear in the bottom bar.
 
 **Commit form** (`c`): type the subject, `Tab` to the description, `Enter` commits,
 `Alt+Enter` inserts a newline in the description, `Esc` cancels. A failure (hook output,
@@ -72,7 +81,7 @@ published to `origin`, or the only remote, and set to track it). `p` pulls with
 git's own message. ssh runs with `BatchMode` so it can never ask for a passphrase on the
 TUI's terminal; use an agent or a credential helper.
 
-Mouse: click tabs/panes/rows, wheel scrolls the pane under the cursor.
+Mouse: click a pane or row to focus it (or a label in the Branches title to switch tabs), wheel scrolls the pane under the cursor.
 
 **Status bar**: key hints on the left; on the right, what the app is busy with
 (`⟳ Pushing…`, `⟳ Loading changes… +1` when several jobs run) or else the last result,
@@ -93,7 +102,7 @@ key.pull   = none        # unbind
 
 A key is a character (`j`, `G`, `?`) or a name (`space enter esc tab backtab backspace
 delete insert up down left right pgup pgdn home end f1`–`f12 comma plus`), optionally
-with `ctrl+`, `alt+` or `shift+`. Actions: `quit tab_1 tab_2 pane_next pane_prev focus_in focus_out list_prev list_next up down page_up
+with `ctrl+`, `alt+` or `shift+`. Actions: `quit pane_1 pane_2 pane_3 pane_4 pane_next pane_prev zoom focus_in focus_out refs_prev refs_next up down page_up
 page_down top bottom refresh stage_all activate fold unfold commit push pull suspend
 help`. A key you set wins over another action's default; invalid entries are
 ignored and reported in `gitgud.log`. The generated default config lists every action with
@@ -148,7 +157,7 @@ See ARCHITECTURE.md → Profiling for the current baseline and bottlenecks.
 Runtime files live in `~/.config/gitgud/` (`%APPDATA%\gitgud` on Windows),
 created on first run:
 
-- `config` — `key = value` settings; `status_view = tree|flat` (Status tab as a folder tree or a flat list, default `tree`), `pull_strategy = ff-only|merge|rebase`, `key.<action> = ...` (see above), `log_level = off|debug|info|warn|error`,
+- `config` — `key = value` settings; `status_view = tree|flat` (Status pane as a folder tree or a flat list, default `tree`), `left_width = 38` (percent of the screen for the four lists), `focus_weight = 3` (how much taller the focused list is; `1` = equal), `pull_strategy = ff-only|merge|rebase`, `key.<action> = ...` (see above), `log_level = off|debug|info|warn|error`,
   `log_max_size` (bytes) rotates the log to `gitgud.log.1..3` when exceeded
 - `gitgud.log` — log output, appended across runs (never touches the screen)
 

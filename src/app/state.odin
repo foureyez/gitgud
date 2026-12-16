@@ -7,23 +7,37 @@ import "core:strings"
 import "../git"
 import "../tui"
 
-// Panel tracks which pane has keyboard focus.
+// Panel is a pane of the single screen: the four stacked lists on the left
+// (in the order they appear) and the diff on the right.
 Panel :: enum {
-	List, // the upper list: changes (Status) or refs (Branches)
-	Lower, // the lower list: stashes (Status) or the selected ref's commits (Branches)
+	Status, // changed files
+	Branches, // local + remote branches, or tags (see Ref_Tab)
+	Commits, // commits of the branch selected in Branches
+	Stash,
 	Detail, // the right-hand diff
+}
+
+PANE_NAMES := [Panel]string {
+	.Status   = "Status",
+	.Branches = "Branches",
+	.Commits  = "Commits",
+	.Stash    = "Stash",
+	.Detail   = "Diff",
 }
 
 // Action is what a key binding does; handle_key dispatches on it.
 Action :: enum {
 	Quit,
-	Tab_1, // go to the first / second top-level tab
-	Tab_2,
-	Pane_Next, // toggle focus between the upper and lower list (the diff is reached with Enter)
+	Pane_1, // focus the Status / Branches / Commits / Stash pane (keep these four consecutive)
+	Pane_2,
+	Pane_3,
+	Pane_4,
+	Pane_Next, // focus the next / previous list pane
 	Pane_Prev,
+	Zoom, // toggle the full-screen diff
 	Focus_In, // move focus one pane inward (list -> commits -> diff)
 	Focus_Out, // and back out
-	Sub_Prev,
+	Sub_Prev, // Branches pane: switch between branches and tags
 	Sub_Next,
 	Up,
 	Down,
@@ -128,13 +142,13 @@ Modal :: struct {
 }
 
 App_State :: struct {
-	tabs:          tui.Tabs,
-	tabs_state:    tui.Tabs_State,
-	subtabs:       tui.Tabs, // Branches / Tags inside the refs pane
-	subtabs_state: tui.Tabs_State,
 	views:         [View_Id]View,
 	focus:         Panel,
-	stash_focus:   bool, // Status tab: the stash list (not the changes) feeds the diff pane
+	detail_from:   Panel, // the list pane the diff shows when the diff itself has focus
+	refs_tab:      Ref_Tab, // what the Branches pane lists
+	zoom:          bool, // the diff fills the screen
+	left_width:    int, // percent of the screen taken by the left column
+	focus_weight:  int, // how much taller the focused left pane is than the others
 	repo:          Repo_State,
 	repo_dir:      string, // owned; the repository top-level directory
 	title:         string, // owned; outer frame title (branch, ahead/behind)
@@ -154,15 +168,10 @@ App_State :: struct {
 	frame:         Frame,
 }
 
-TAB_TITLES := []string{"  Status ", " Branches "}
-SUBTAB_TITLES := []string{" Branches ", " Tags "}
-
 // app_init builds an empty state; nothing is loaded until app_tick runs, so
 // tests and the bench never spawn git.
 app_init :: proc() -> App_State {
-	state := App_State{tabs = tui.tabs_new(TAB_TITLES), subtabs = tui.tabs_new(SUBTAB_TITLES), focus = .List}
-	state.subtabs.style = STYLE_STATUS
-	state.subtabs.selected_style = tui.style_bold(tui.style_fg(tui.STYLE_DEFAULT, .Cyan))
+	state := App_State{focus = .Status, detail_from = .Status, left_width = 38, focus_weight = 3}
 	state.keymap = keymap_build({}, {})
 	return state
 }
@@ -171,6 +180,8 @@ app_init :: proc() -> App_State {
 app_apply_config :: proc(state: ^App_State, cfg: ^Config) {
 	state.views[.Status].tree = cfg.status_tree
 	state.pull_strategy = cfg.pull_strategy
+	state.left_width = cfg.left_width
+	state.focus_weight = cfg.focus_weight
 
 	keymap_destroy(&state.keymap)
 	state.keymap = keymap_build(cfg.keys, cfg.key_set)
@@ -190,44 +201,74 @@ app_destroy :: proc(state: ^App_State) {
 
 // ── Which view is shown where ────────────────────────────────────────────────
 
-active_tab :: proc(state: ^App_State) -> Tab { return Tab(state.tabs_state.selected) }
+// ref_view_id is the view shown in the Branches pane.
+ref_view_id :: proc(state: ^App_State) -> View_Id {
+	return .Tags if state.refs_tab == .Tags else .Branches
+}
 
-// list_view_id is the view in the upper list (top-left).
-list_view_id :: proc(state: ^App_State) -> View_Id {
-	switch active_tab(state) {
+// context_pane is the list pane the user is "in": the focused one, or the one
+// the diff belongs to while the diff has focus.
+context_pane :: proc(state: ^App_State) -> Panel {
+	return state.detail_from if state.focus == .Detail else state.focus
+}
+
+// pane_view_id is the view a pane lists. For Detail it is the view whose
+// selection the diff shows.
+pane_view_id :: proc(state: ^App_State, p: Panel) -> View_Id {
+	switch p {
 	case .Status: return .Status
-	case .Branches: return .Tags if state.subtabs_state.selected == int(Ref_Tab.Tags) else .Branches
+	case .Branches: return ref_view_id(state)
+	case .Commits: return .Commits
+	case .Stash: return .Stashes
+	case .Detail: return detail_view_id(state)
 	}
 	return .Status
 }
 
-// lower_view_id is the view in the lower list (bottom-left).
-lower_view_id :: proc(state: ^App_State) -> View_Id {
-	return .Commits if active_tab(state) == .Branches else .Stashes
-}
-
-// detail_view_id is the view whose selected row the right-hand pane shows:
-// the commit list on Branches; on Status whichever list was focused last.
+// detail_view_id is the view whose selected row the diff pane shows. Focusing
+// a branch previews its tip (the first commit of the Commits pane).
 detail_view_id :: proc(state: ^App_State) -> View_Id {
-	if active_tab(state) == .Branches { return .Commits }
-	return .Stashes if state.stash_focus else .Status
+	switch context_pane(state) {
+	case .Status: return .Status
+	case .Branches, .Commits: return .Commits
+	case .Stash: return .Stashes
+	case .Detail: return .Status
+	}
+	return .Status
 }
 
-list_view :: proc(state: ^App_State) -> ^View { return &state.views[list_view_id(state)] }
-lower_view :: proc(state: ^App_State) -> ^View { return &state.views[lower_view_id(state)] }
 detail_view :: proc(state: ^App_State) -> ^View { return &state.views[detail_view_id(state)] }
 
 // focused_view is the view j/k and the mouse wheel move through.
 focused_view :: proc(state: ^App_State) -> ^View {
-	if state.focus == .Lower { return lower_view(state) }
-	return list_view(state)
+	return &state.views[pane_view_id(state, context_pane(state))]
 }
 
-// set_focus moves focus to a pane. On the Status tab the diff follows
-// whichever list (changes or stashes) was focused last.
+// set_focus moves focus to a pane. Focusing a list pane remembers it for the
+// diff and leaves zoom; focusing the diff keeps both.
 set_focus :: proc(state: ^App_State, panel: Panel) {
 	state.focus = panel
-	if active_tab(state) == .Status && panel != .Detail { state.stash_focus = panel == .Lower }
+	if panel != .Detail {
+		state.detail_from = panel
+		state.zoom = false
+	}
+}
+
+// action_available says whether an action does anything in the current
+// context. The hint bar and apply_action both use it, so what is advertised
+// is exactly what works.
+action_available :: proc(state: ^App_State, a: Action) -> bool {
+	ctx := context_pane(state)
+	#partial switch a {
+	case .Commit, .Stage_All: return ctx == .Status
+	case .Fold, .Unfold: return ctx == .Status && state.views[.Status].tree
+	case .Push, .Pull: return ctx == .Branches || ctx == .Commits
+	case .Sub_Prev, .Sub_Next: return ctx == .Branches
+	case .Activate: return ctx == .Status || state.focus == .Branches
+	case .Focus_In: return state.focus != .Detail
+	case .Focus_Out: return state.focus == .Detail || state.focus == .Commits
+	}
+	return true
 }
 
 state_set_status :: proc(state: ^App_State, format: string, args: ..any) {
@@ -255,13 +296,6 @@ diff_max_scroll :: proc(state: ^App_State) -> int {
 diff_scroll_by :: proc(state: ^App_State, delta: int) {
 	v := detail_view(state)
 	v.detail_scroll = clamp(v.detail_scroll + delta, 0, diff_max_scroll(state))
-}
-
-// select_tab switches the top-level tab; focus always starts on its main list.
-select_tab :: proc(state: ^App_State, tab: Tab) {
-	state.tabs_state.selected = int(tab)
-	state.stash_focus = false
-	state.focus = .List
 }
 
 // ── Modal dialogs ────────────────────────────────────────────────────────────
@@ -320,22 +354,21 @@ app_tick :: proc(state: ^App_State) {
 	case .Ready:
 	}
 
-	// Both lists of the Status tab are visible at once; Branches shows one
-	// refs list whose selection decides the commit list below it.
-	lid := list_view_id(state)
-	started := false
+	// Every list but Commits is on screen at once; Commits follows the ref
+	// selected in the Branches pane (see retarget_commits).
 	load_if_needed :: proc(state: ^App_State, id: View_Id) -> bool {
 		v := &state.views[id]
 		if v.loaded || v.loading { return false }
 		start_list_load(state, id)
 		return true
 	}
-	started = load_if_needed(state, lid)
-	if active_tab(state) == .Status { started = load_if_needed(state, .Stashes) || started }
+	refs_id := ref_view_id(state)
+	started := false
+	for id in ([3]View_Id{.Status, refs_id, .Stashes}) { started = load_if_needed(state, id) || started }
 	if started { return }
 
-	lv := &state.views[lid]
-	if active_tab(state) == .Branches && lv.loaded { retarget_commits(state, lv) }
+	refs := &state.views[refs_id]
+	if refs.loaded { retarget_commits(state, refs) }
 
 	did := detail_view_id(state)
 	dv := &state.views[did]
@@ -524,21 +557,24 @@ apply_action :: proc(state: ^App_State, action: Action) -> (quit: bool) {
 		}
 		state.help_scroll = max(state.help_scroll, 0) // the upper bound is applied when drawing
 	}
+	if !action_available(state, action) { return false }
 	switch action {
 	case .Quit:
 		return true
-	case .Tab_1, .Tab_2:
-		select_tab(state, Tab(int(action) - int(Action.Tab_1)))
-	case .Pane_Next, .Pane_Prev:
-		toggle_list_focus(state)
+	case .Pane_1, .Pane_2, .Pane_3, .Pane_4:
+		set_focus(state, Panel(int(action) - int(Action.Pane_1)))
+	case .Pane_Next:
+		step_pane(state, 1)
+	case .Pane_Prev:
+		step_pane(state, -1)
+	case .Zoom:
+		toggle_zoom(state)
 	case .Focus_In:
 		focus_in(state)
 	case .Focus_Out:
 		focus_out(state)
-	case .Sub_Prev:
-		switch_list(state, -1)
-	case .Sub_Next:
-		switch_list(state, 1)
+	case .Sub_Prev, .Sub_Next:
+		state.refs_tab = Ref_Tab((int(state.refs_tab) + 1) % len(Ref_Tab)) // two tabs: next and previous coincide
 	case .Up:
 		if !state.show_help { move(state, -1) }
 	case .Down:
@@ -584,83 +620,67 @@ apply_action :: proc(state: ^App_State, action: Action) -> (quit: bool) {
 	return false
 }
 
-// focus_in moves focus one pane inward. Status: a list -> the diff. Branches:
-// refs -> the selected ref's commits (starting at the latest) -> the diff.
+// focus_in moves focus inward: Branches -> that ref's commits (starting at the
+// latest); any other list -> the diff.
 @(private = "file")
 focus_in :: proc(state: ^App_State) {
 	switch state.focus {
-	case .List:
-		if active_tab(state) != .Branches {
-			set_focus(state, .Detail)
-		} else if len(list_view(state).items) > 0 {
-			set_focus(state, .Lower)
+	case .Status, .Commits, .Stash: set_focus(state, .Detail)
+	case .Branches:
+		if len(state.views[ref_view_id(state)].items) > 0 {
+			set_focus(state, .Commits)
 			cv := &state.views[.Commits]
 			cv.list_state.selected = tui.list_snap(cv.items, 0) // the latest commit
 			cv.list_state.offset = 0
 		}
-	case .Lower:
-		set_focus(state, .Detail)
 	case .Detail:
 	}
 }
 
+// focus_out undoes focus_in: diff -> its list, commits -> branches.
 @(private = "file")
 focus_out :: proc(state: ^App_State) {
 	switch state.focus {
-	case .Detail:
-		lower := active_tab(state) == .Branches || state.stash_focus
-		set_focus(state, .Lower if lower else .List)
-	case .Lower: set_focus(state, .List)
-	case .List:
+	case .Detail: set_focus(state, state.detail_from)
+	case .Commits: set_focus(state, .Branches)
+	case .Status, .Branches, .Stash:
 	}
 }
 
-// toggle_list_focus moves focus between the stacked lists on the left. From the
-// diff it returns to the upper list. (With two lists, next and previous are the same.)
+// step_pane moves focus to the next / previous list pane, wrapping around.
+// From the diff it continues from the list the diff belongs to.
 @(private = "file")
-toggle_list_focus :: proc(state: ^App_State) {
-	set_focus(state, .Lower if state.focus == .List else .List)
+step_pane :: proc(state: ^App_State, delta: int) {
+	n := int(Panel.Detail) // the four list panes
+	set_focus(state, Panel((int(context_pane(state)) + delta + n) % n))
 }
 
-// switch_list moves focus between the two lists of the Status tab
-// (changes <-> stashes), or flips Branches / Tags on the Branches tab.
+// toggle_zoom makes the diff fill the screen, or restores the layout.
 @(private = "file")
-switch_list :: proc(state: ^App_State, delta: int) {
-	switch active_tab(state) {
-	case .Branches:
-		if delta < 0 { tui.tabs_prev(&state.subtabs_state, len(Ref_Tab)) } else { tui.tabs_next(&state.subtabs_state, len(Ref_Tab)) }
-	case .Status:
-		set_focus(state, .List if state.focus == .Lower || state.stash_focus else .Lower)
+toggle_zoom :: proc(state: ^App_State) {
+	if state.zoom {
+		set_focus(state, state.detail_from)
+	} else {
+		set_focus(state, .Detail)
+		state.zoom = true
 	}
 }
 
 // set_folder_folded folds or unfolds the selected Status tree folder.
 @(private = "file")
 set_folder_folded :: proc(state: ^App_State, fold: bool) {
-	if active_tab(state) != .Status || state.focus == .Lower { return }
 	v := &state.views[.Status]
 	folder := view_selected_folder(v)
 	if folder == "" { return }
 	if (folder in v.collapsed) != fold { view_toggle_folder(v, folder) }
 }
 
-// refresh reloads the focused list and the detail. After a failed
-// repository lookup it retries that first.
+// refresh reloads every list that has been loaded, and their diffs. After a
+// failed repository lookup it retries that first.
 refresh :: proc(state: ^App_State) {
 	if state.repo == .Failed { state.repo = .Unresolved }
 	if state.repo != .Ready { return }
-	if active_tab(state) == .Branches {
-		// Refs can change under us; the commit list follows via app_tick.
-		state.views[.Commits].force_detail = true
-		if state.views[.Commits].loaded { start_list_load(state, .Commits) }
-	}
-	id := list_view_id(state)
-	state.views[id].force_detail = true
-	start_list_load(state, id)
-	if active_tab(state) == .Status { // both lists are on screen
-		state.views[.Stashes].force_detail = true
-		start_list_load(state, .Stashes)
-	}
+	reload_all(state)
 }
 
 // stage_selected stages the selected change, or unstages it when it is
@@ -668,7 +688,7 @@ refresh :: proc(state: ^App_State) {
 // unstage only if nothing below it is unstaged. The list reloads when the
 // job finishes.
 stage_selected :: proc(state: ^App_State) {
-	if state.repo != .Ready || active_tab(state) != .Status { return }
+	if state.repo != .Ready || context_pane(state) != .Status { return }
 	v := &state.views[.Status]
 	s, ok := v.source.(git.Status)
 	if !ok || len(s.entries) == 0 { return }
@@ -699,24 +719,24 @@ stage_all_unstages :: proc(s: git.Status) -> bool {
 // unstages everything when it is all staged already. The pathspec "." covers the
 // whole repository because jobs run from its root.
 stage_all :: proc(state: ^App_State) {
-	if state.repo != .Ready || active_tab(state) != .Status { return }
+	if state.repo != .Ready || context_pane(state) != .Status { return }
 	s, ok := state.views[.Status].source.(git.Status)
 	if !ok || len(s.entries) == 0 { return }
 	run_job(state, Job{kind = .Stage, view = .Status, dir = state.repo_dir, path = ".", unstage = stage_all_unstages(s)})
 }
 
-// activate_selected is the primary action (Space): on the Status tab it stages
-// or unstages the selection; on the Branches tab it checks out the selected ref: a local branch is switched
+// activate_selected is the primary action (Space): in the Status pane it stages
+// or unstages the selection; in the Branches pane it checks out the selected ref: a local branch is switched
 // to, a tag is checked out detached, and a remote branch asks first whether
 // to create a local tracking branch.
 activate_selected :: proc(state: ^App_State) {
 	if state.repo != .Ready { return }
-	if active_tab(state) == .Status {
-		if state.focus != .Lower { stage_selected(state) } // the stash list has no primary action yet
+	if context_pane(state) == .Status {
+		stage_selected(state)
 		return
 	}
-	if active_tab(state) != .Branches || state.focus != .List { return }
-	v := list_view(state)
+	if state.focus != .Branches { return }
+	v := &state.views[ref_view_id(state)]
 	refs, ok := v.source.(git.Ref_List)
 	sel := view_selected_src(v)
 	if !ok || sel < 0 || sel >= len(refs.refs) { return }
@@ -724,7 +744,7 @@ activate_selected :: proc(state: ^App_State) {
 	base := Job{kind = .Checkout, dir = state.repo_dir}
 
 	switch {
-	case list_view_id(state) == .Tags:
+	case ref_view_id(state) == .Tags:
 		job := base
 		job.mode, job.path, job.key = .Detach, r.full, r.name
 		run_job(state, job)
@@ -767,7 +787,7 @@ local_branch_exists :: proc(refs: git.Ref_List, name: string) -> bool {
 
 // open_commit_form shows the commit overlay (Status tab, something staged).
 open_commit_form :: proc(state: ^App_State) {
-	if state.repo != .Ready || active_tab(state) != .Status { return }
+	if state.repo != .Ready || context_pane(state) != .Status { return }
 	status, ok := state.views[.Status].source.(git.Status)
 	if !ok { return }
 	staged := false
@@ -831,10 +851,11 @@ submit_commit :: proc(state: ^App_State) {
 	run_job(state, Job{kind = .Commit, dir = state.repo_dir, subject = subject, body = body})
 }
 
-// remote_op pushes or pulls the checked-out branch (Branches tab).
+// remote_op pushes or pulls the checked-out branch (Branches / Commits panes).
 @(private = "file")
 remote_op :: proc(state: ^App_State, kind: Task_Kind) {
-	if state.repo != .Ready || active_tab(state) != .Branches { return }
+	if state.repo != .Ready { return }
+	if p := context_pane(state); p != .Branches && p != .Commits { return }
 	if state.remote_busy {
 		state_set_status(state, "A push / pull is already running")
 		return
@@ -856,37 +877,35 @@ move :: proc(state: ^App_State, delta: int) {
 handle_mouse :: proc(state: ^App_State, m: tui.Mouse_Event) {
 	if state.show_help || state.modal.kind != .None { return }
 	f := &state.frame
-	in_list := tui.rect_contains(f.list_rect, m.x, m.y)
-	in_lower := tui.rect_contains(f.lower_rect, m.x, m.y)
-	in_detail := tui.rect_contains(f.detail_rect, m.x, m.y)
+	hit, found := Panel.Status, false
+	for p in Panel {
+		if tui.rect_contains(f.rects[p], m.x, m.y) {
+			hit, found = p, true
+			break
+		}
+	}
+	if !found { return }
+
 	switch m.kind {
 	case .Down:
 		if m.button != .Left { return }
-		tab_i, on_tab := tui.tabs_hit(state.tabs, f.tab_rect, m.x, m.y)
-		sub_i, on_sub := tui.tabs_hit(state.subtabs, f.subtab_rect, m.x, m.y)
-		switch {
-		case on_tab:
-			select_tab(state, Tab(clamp(tab_i, 0, len(Tab) - 1)))
-		case on_sub && active_tab(state) == .Branches:
-			state.subtabs_state.selected = clamp(sub_i, 0, len(Ref_Tab) - 1)
-		case in_list:
-			set_focus(state, .List)
-			click_row(list_view(state), f.list_inner_rect, m)
-		case in_lower:
-			set_focus(state, .Lower)
-			click_row(lower_view(state), f.lower_inner_rect, m)
-		case in_detail:
-			set_focus(state, .Detail)
+		if hit == .Branches { // a click on a title tab switches it
+			for t in Ref_Tab {
+				if tui.rect_contains(f.ref_tab_rects[t], m.x, m.y) {
+					state.refs_tab = t
+					set_focus(state, .Branches)
+					return
+				}
+			}
 		}
+		set_focus(state, hit)
+		if hit != .Detail { click_row(&state.views[pane_view_id(state, hit)], f.inners[hit], m) }
 	case .Scroll_Up, .Scroll_Down:
 		sign := -1 if m.kind == .Scroll_Up else 1
-		switch {
-		case in_detail:
+		if hit == .Detail {
 			diff_scroll_by(state, sign * WHEEL_LINES)
-		case in_list:
-			scroll_rows(list_view(state), sign)
-		case in_lower:
-			scroll_rows(lower_view(state), sign)
+		} else {
+			scroll_rows(&state.views[pane_view_id(state, hit)], sign)
 		}
 	case .Up, .Drag, .Move, .Scroll_Left, .Scroll_Right:
 	}

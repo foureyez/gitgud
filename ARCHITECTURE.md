@@ -208,20 +208,30 @@ UI thread ◄── Custom_Event{Result} ◄── post_event ◄─────
 handle_custom: apply_list / apply_detail (drops results whose seq is stale)
 ```
 
-Two tabs (Status, Branches) map onto five data views (`View_Id`). Both tabs share one
-layout: a left column of two stacked lists over the diff on the right.
+One screen, laid out like lazygit: **four lists stacked on the left** (`Panel` = Status,
+Branches, Commits, Stash) and **the diff on the right** (`Panel.Detail`). The five data views
+(`View_Id`) back them: Status, Branches *or* Tags (the `Ref_Tab` switch inside the Branches
+pane), Commits and Stashes. Every list loads at startup; Commits is derived: `app_tick`
+retargets it whenever the ref selected in Branches changes (`retarget_commits`): it resets the
+view, and a sequence number drops results for a ref you already moved off.
 
-- **Status:** changes (top) over stashes (bottom). `[` / `]` move focus between the two
-  lists; the diff pane shows whichever was focused last (`stash_focus`), so a stash's patch
-  stays visible while you scroll it. The changes list has the stage / fold / commit keys;
-  the stash list is browse-only for now.
-- **Branches:** the refs list (top, with a Branches | Tags sub-tab bar) over the commits of
-  the *selected ref*, with the diff of the selected commit on the right. `app_tick`
-  retargets the Commits view whenever the ref selection changes (`retarget_commits`): it
-  resets the view, and a sequence number drops results for a ref you already moved off.
-
-The pane names are `List` (upper), `Lower` and `Detail`. `list_view_id` / `lower_view_id` / `detail_view_id` say which view each pane shows, so `j/k`,
-the wheel and rendering all go through them.
+- **Accordion.** `pane_constraints` gives the focused pane (or, while the diff has focus, the
+  list the diff belongs to) all the height the others leave, and each other pane
+  `height / (focus_weight + 3)` rows, at least 4. Below 14 rows of height the four share equally.
+  `left_width` and `focus_weight` come from the config.
+- **What the diff shows.** `detail_view_id`: Status → the selected file's diff; Branches and
+  Commits → the Commits view's selected commit (so a focused branch previews its tip); Stash →
+  the stash patch. While the diff has focus it keeps showing the list it came from
+  (`detail_from`).
+- **Titles carry the tabs and the jump keys.** `pane_title` builds " 3 Commits · main " from the
+  keymap, so a title always shows how to reach its pane. The Branches title is drawn by hand
+  (`paint_refs_title`): "Branches · Tags" with the active tab highlighted, which costs no row.
+  `layout_refs_title` records each label's rect so a click switches it.
+- **Zoom.** `z` gives the whole content area to the diff (`state.zoom`); focusing any list leaves it.
+- **One availability test.** `action_available(state, action)` decides whether an action does
+  anything in the current context (e.g. commit only with Status in context, push / pull with
+  Branches or Commits). `apply_action` returns early when it is false and the hint bar filters
+  by the same function, so what is advertised is exactly what works.
 
 The refs list separates local from remote branches with a rule and a "Remote Branches" label. These are
 `List_Item`s with `kind = .Header` / `.Rule`: drawn but never selectable, skipped by
@@ -255,14 +265,12 @@ waits for the first (`remote_busy`).
 (`activity_label`) shows the highest-priority running job (user actions beat loads) plus
 `+N` for the rest, followed by the version (`GITGUD_VERSION`, injected by `release.yml`).
 
-**Navigation model.** `1` / `2` pick the top-level tab (focus resets to the upper list).
-`Tab` / `Shift+Tab` (`pane_next` / `pane_prev`) toggle focus between the two stacked lists on
-the left and never enter the diff. `Enter` (`focus_in`) moves inward one pane (list → diff on
-Status; refs → commits → diff on Branches, where entering the commits pane jumps to the latest
-commit); `Esc` moves back out, and `Tab` from the diff returns to the upper list. `Space` is
-the single "act on the selection" key (`Activate`): stage / unstage on Status, checkout on
-Branches; `a` stages or unstages everything; `←`/`→` fold and unfold tree folders; `[` / `]`
-switch lists (Status) or Branches / Tags (Branches).
+**Navigation model.** `1`–`4` jump to a list pane; `Tab` / `Shift+Tab` (`pane_next` /
+`pane_prev`) step through the four lists and never land on the diff. `Enter` (`focus_in`) moves
+inward: Status, Commits and Stash go to the diff; Branches goes to that ref's commits at the
+latest one, and `Enter` again to the diff. `Esc` moves back out. `Space` is the single "act on the
+selection" key (`Activate`): stage / unstage in Status, checkout in Branches; `a` stages or unstages
+everything; `←`/`→` fold and unfold tree folders; `[` / `]` switch Branches / Tags.
 
 Checkout (`Space` on a ref) runs a `Checkout` job: local branch → switch, tag → `checkout --detach`,
 remote branch → a confirmation `Modal` first (create a tracking branch, or switch
@@ -271,7 +279,7 @@ text; success reloads every loaded view. Modals take all keys while open (their
 own binding tables) and are painted last.
 
 `app_tick` runs after every burst: it resolves the repo root once, lazily loads
-the active tab, and requests the detail for the selected row only when its key
+the visible lists, and requests the detail for the selected row only when its key
 changed, so holding `j` costs one detail load per burst. Rows keep their selection
 across reloads by key (`path|XY`, hash, full ref name).
 
@@ -283,7 +291,7 @@ across reloads by key (`path|XY`, hash, full ref name).
 src/app/
 ├── app.odin            run(): logging + profiler + git init, terminal setup, main loop
 ├── state.odin          App_State, bindings, app_tick, event/result handlers
-├── views.odin          Tab, Ref_Tab, View_Id, View (rows, selection, detail), row building
+├── views.odin          Ref_Tab, View_Id, View (rows, selection, detail), row building
 ├── tasks.odin          Job / Result, spawn, git workers
 ├── diffcolor.odin      diff line styling
 ├── render.odin         Colour palette, compute_frame + render_frame, status bar

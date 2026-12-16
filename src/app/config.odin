@@ -27,6 +27,12 @@ log_max_size = 1048576
 # flat: one row per file with its full path.
 status_view = tree
 
+# Layout. left_width: width of the left column (the four lists) in percent of the
+# screen. focus_weight: how much taller the focused list is than the others
+# (1 = all equal, 3 = three times as tall; the other lists never shrink below a few rows).
+left_width = 38
+focus_weight = 3
+
 # How the pull key integrates remote changes.
 # ff-only: fast-forward or fail (never creates merges)   merge   rebase
 pull_strategy = ff-only
@@ -43,7 +49,9 @@ Config :: struct {
 	log_level:     log.Level,
 	log_enabled:   bool,
 	log_max_size:  i64,
-	status_tree:   bool, // Status tab as a folder tree (false: flat list)
+	status_tree:   bool, // Status pane as a folder tree (false: flat list)
+	left_width:    int, // percent of the screen taken by the left column
+	focus_weight:  int, // height of the focused left pane relative to the others
 	pull_strategy: git.Pull_Strategy,
 	keys:          [Action]string, // key.<action> overrides (owned)
 	key_set:       [Action]bool,
@@ -86,6 +94,8 @@ config_load :: proc() -> Config {
 		log_enabled  = true,
 		log_max_size = 1 << 20,
 		status_tree  = true,
+		left_width   = 38,
+		focus_weight = 3,
 	}
 
 	dir := config_dir(context.temp_allocator)
@@ -121,6 +131,17 @@ config_parse :: proc(text: string, base: Config) -> Config {
 			switch {
 			case strings.equal_fold(value, "tree"): cfg.status_tree = true
 			case strings.equal_fold(value, "flat"): cfg.status_tree = false
+			}
+		} else if key == "left_width" || key == "focus_weight" {
+			n, ok := strconv.parse_int(value, 10)
+			lo := 15 if key == "left_width" else 1
+			hi := 85 if key == "left_width" else 10
+			if !ok || n < lo || n > hi {
+				append(&cfg.warnings, fmt.aprintf("%s = %s: expected a number from %d to %d", key, value, lo, hi))
+			} else if key == "left_width" {
+				cfg.left_width = n
+			} else {
+				cfg.focus_weight = n
 			}
 		} else if key == "pull_strategy" {
 			if s, ok := git.pull_strategy_parse(value); ok {

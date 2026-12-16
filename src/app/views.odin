@@ -10,14 +10,7 @@ import "core:time"
 import "../git"
 import "../tui"
 
-// Tab is one of the two top-level tabs. Both are a left column of two lists
-// over a diff on the right.
-Tab :: enum {
-	Status, // changes (top left), stashes (bottom left), diff of the focused list's selection (right)
-	Branches, // refs (top left), the selected ref's commits (bottom left), commit diff (right)
-}
-
-// Ref_Tab is the sub-tab of the refs pane on the Branches tab.
+// Ref_Tab is the tab inside the Branches pane (local + remote branches, or tags).
 Ref_Tab :: enum {
 	Branches, // local branches, then remote branches
 	Tags,

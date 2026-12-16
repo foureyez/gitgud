@@ -94,7 +94,7 @@ bash build.sh bench                                      # perf regression check
   their key is `dir|<path>`; handle them wherever the selected row is read.
 - List rows may be headers/rules (`List_Item.kind`); never index source data with `list_state.selected`
   directly, use `view_selected_src` / `view_key` (rows and source entries are not 1:1).
-- UI panes: a pane is a `View_Id` list plus a rect in `Frame`; add keys as `Binding`s and use
+- UI panes: a pane is a `Panel` backed by a `View_Id` list (`pane_view_id`) plus a rect in `Frame`; add keys as `Binding`s and use
   `Modal` (confirm / message) for prompts and long errors instead of the one-line status bar.
 - Git: all git access goes through `src/git` (CLI runner + pure parsers); never call
   `git` from the UI thread. Add new reads as a `Job` kind in `app/tasks.odin` and handle
@@ -106,3 +106,5 @@ bash build.sh bench                                      # perf regression check
   and worker entry points reset it.
 - Never run interactive child processes: git must not prompt (see `git.init`: no terminal prompt,
   ssh `BatchMode`). Commit hooks that read the terminal will hang the commit.
+- Whether a key does anything is decided in one place, `action_available`; add new context rules
+  there (the hint bar uses it too) instead of guarding inside handlers only.

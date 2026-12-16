@@ -1,5 +1,7 @@
 package app
 
+import "core:log"
+
 import "../tui"
 
 // Panel tracks which panel has keyboard focus.
@@ -34,6 +36,7 @@ state_init :: proc() -> App_State {
 
 // handle_key applies one key press to the state. Returns true to quit.
 handle_key :: proc(state: ^App_State, ke: tui.Key_Event) -> (quit: bool) {
+	log.debugf("key %v", ke)
 	switch {
 	// Raw mode disables SIGINT, so handle Ctrl+C explicitly.
 	case ke.key == .Char && (ke.char == 'q' || (ke.char == 'c' && .Ctrl in ke.mods)):

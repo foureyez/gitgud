@@ -1,6 +1,7 @@
 package tui
 
 import "base:runtime"
+import "core:log"
 import "core:os"
 import "core:strings"
 
@@ -16,7 +17,7 @@ Terminal :: struct {
 	current:   Buffer,
 	previous:  Buffer,
 	output:    strings.Builder, // reused render scratch buffer
-	input:     [64]byte,        // unparsed input bytes carried between polls
+	input:     [64]byte, // unparsed input bytes carried between polls
 	input_len: int,
 }
 
@@ -25,17 +26,18 @@ raw_enabled: bool
 
 // terminal_init switches to raw mode and the alternate screen, and allocates
 // buffers sized to the window. Pair with terminal_destroy.
-terminal_init :: proc(allocator := context.allocator) -> Terminal {
+init :: proc(allocator := context.allocator) -> Terminal {
 	_enable_raw_mode()
 	raw_enabled = true
 	os.write_string(os.stdout, "\x1b[?1049h\x1b[?25l\x1b[2J")
 
 	w, h := terminal_size()
+	log.debugf("terminal size %dx%d", w, h)
 	return terminal_create(Rect{0, 0, w, h}, allocator)
 }
 
 // terminal_destroy restores the terminal and releases all buffers.
-terminal_destroy :: proc(t: ^Terminal, allocator := context.allocator) {
+destroy :: proc(t: ^Terminal, allocator := context.allocator) {
 	terminal_restore()
 	terminal_free(t, allocator)
 }
@@ -60,10 +62,11 @@ terminal_free :: proc(t: ^Terminal, allocator := context.allocator) {
 // terminal_restore leaves the alternate screen, shows the cursor and restores
 // the original terminal mode. Safe to call more than once.
 terminal_restore :: proc() {
-	if !raw_enabled { return }
+	if !raw_enabled {return}
 	os.write_string(os.stdout, "\x1b[0m\x1b[?25h\x1b[?1049l")
 	_disable_raw_mode()
 	raw_enabled = false
+	log.debug("terminal restored")
 }
 
 // assertion_failure_proc restores the terminal before reporting a panic or
@@ -77,8 +80,8 @@ assertion_failure_proc :: proc(prefix, message: string, loc: runtime.Source_Code
 // terminal_size returns the window size in cells, falling back to 80x24.
 terminal_size :: proc() -> (width, height: u16) {
 	width, height = _terminal_size()
-	if width == 0 { width = 80 }
-	if height == 0 { height = 24 }
+	if width == 0 {width = 80}
+	if height == 0 {height = 24}
 	return
 }
 
@@ -86,10 +89,11 @@ terminal_size :: proc() -> (width, height: u16) {
 // the screen so the next flush redraws everything. Returns true on change.
 terminal_resize :: proc(t: ^Terminal, allocator := context.allocator) -> bool {
 	w, h := terminal_size()
-	if w == t.current.area.width && h == t.current.area.height { return false }
+	if w == t.current.area.width && h == t.current.area.height {return false}
 	buffer_resize(&t.current, Rect{0, 0, w, h}, allocator)
 	buffer_resize(&t.previous, Rect{0, 0, w, h}, allocator)
 	os.write_string(os.stdout, "\x1b[0m\x1b[2J")
+	log.debugf("terminal resized to %dx%d", w, h)
 	return true
 }
 
@@ -107,7 +111,7 @@ MODIFIER_SGR := [Modifier]int {
 // terminal_flush writes the cells that differ between `current` and `previous`
 // to stdout in one batched write, then swaps the buffers and clears `current`
 // for the next frame.
-terminal_flush :: proc(t: ^Terminal) {
+flush :: proc(t: ^Terminal) {
 	prof.scope(#procedure)
 	if frame := terminal_render(t); len(frame) > 0 {
 		prof.scope("write stdout")
@@ -129,7 +133,7 @@ terminal_render :: proc(t: ^Terminal) -> string {
 	style_set := false
 
 	for cell, i in t.current.content {
-		if cell == t.previous.content[i] || cell.char == WIDE_CONTINUATION { continue }
+		if cell == t.previous.content[i] || cell.char == WIDE_CONTINUATION {continue}
 		x, y := i % width, i / width
 
 		if x != next_x || y != next_y {
@@ -177,10 +181,13 @@ poll_event :: proc(t: ^Terminal) -> Event {
 	if t.input_len == 0 {
 		prof.scope("wait for input") // idle time, not work
 		t.input_len = max(_read_input(t.input[:]), 0)
-		if t.input_len == 0 { return nil }
+		if t.input_len == 0 {return nil}
 	}
 	ev, n := parse_event(t.input[:t.input_len])
 	n = clamp(n, 1, t.input_len)
+	if ev == nil {
+		log.debugf("dropped %d unparsed input byte(s): %q", n, t.input[:n])
+	}
 	copy(t.input[:], t.input[n:t.input_len])
 	t.input_len -= n
 	return ev

@@ -1,6 +1,6 @@
-// Package app wires the TUI library into the gitgud application:
-// state, key handling, rendering and the main loop.
 package app
+
+import "core:log"
 
 import "../prof"
 import "../tui"
@@ -8,16 +8,22 @@ import "../tui"
 // TRACE_FILE is where a -define:PROFILE=true build writes its Spall trace.
 TRACE_FILE :: #config(PROFILE_FILE, "gitgud.spall")
 
-// run starts the application and returns when the user quits.
 run :: proc() {
+
 	// Restore the terminal before printing a panic / failed assertion.
 	context.assertion_failure_proc = tui.assertion_failure_proc
+
+	logging_init()
+	defer logging_shutdown()
+
+	log.info("gitgud started")
+	defer log.info("gitgud quit")
 
 	prof.init(TRACE_FILE)
 	defer prof.shutdown()
 
-	term := tui.terminal_init()
-	defer tui.terminal_destroy(&term)
+	term := tui.init()
+	defer tui.destroy(&term)
 
 	state := state_init()
 
@@ -25,7 +31,7 @@ run :: proc() {
 		{
 			prof.scope("frame")
 			render(&state, &term.current)
-			tui.terminal_flush(&term)
+			tui.flush(&term)
 			free_all(context.temp_allocator)
 		}
 

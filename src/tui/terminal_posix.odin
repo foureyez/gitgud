@@ -26,6 +26,8 @@ Winsize :: struct {
 	xpixel, ypixel: c.ushort,
 }
 
+SIGWINCH :: posix.Signal(28) // same value on Linux, macOS and the BSDs; not in core:sys/posix
+
 saved_termios: posix.termios
 
 _enable_raw_mode :: proc() {
@@ -53,6 +55,63 @@ _terminal_size :: proc() -> (width, height: u16) {
 	return u16(ws.cols), u16(ws.rows)
 }
 
-_read_input :: proc(buf: []byte) -> int {
-	return int(posix.read(posix.STDIN_FILENO, raw_data(buf), len(buf)))
+wake_fds: [2]posix.FD = {-1, -1}
+
+_wake_init :: proc() {
+	if wake_fds[0] != -1 { return }
+	if posix.pipe(&wake_fds) != .OK {
+		wake_fds = {-1, -1}
+		return
+	}
+	for fd in wake_fds {
+		flags := posix.fcntl(fd, .GETFL)
+		posix.fcntl(fd, .SETFL, flags | transmute(c.int)posix.O_Flags{.NONBLOCK})
+	}
+	posix.signal(SIGWINCH, sigwinch_handler)
+}
+
+_wake_destroy :: proc() {
+	if wake_fds[0] == -1 { return }
+	posix.signal(SIGWINCH, auto_cast posix.SIG_DFL)
+	posix.close(wake_fds[0])
+	posix.close(wake_fds[1])
+	wake_fds = {-1, -1}
+}
+
+// _wake interrupts a blocked _read_input; safe from any thread or signal handler.
+_wake :: proc "contextless" () {
+	if wake_fds[1] == -1 { return }
+	b: u8 = 1
+	posix.write(wake_fds[1], &b, 1) // pipe full == already awake
+}
+
+sigwinch_handler :: proc "c" (_: posix.Signal) {
+	_wake()
+}
+
+// _suspend stops the process (shell job control) until it is continued.
+_suspend :: proc() {
+	posix.kill(posix.getpid(), .SIGSTOP)
+}
+
+// _read_input waits up to timeout_ms (-1 = forever) for stdin or a wake-up.
+// Returns the number of input bytes read (0 on timeout, wake-up or error).
+_read_input :: proc(buf: []byte, timeout_ms: int) -> int {
+	fds: [2]posix.pollfd
+	fds[0] = {fd = posix.STDIN_FILENO, events = {.IN}}
+	nfds := posix.nfds_t(1)
+	if wake_fds[0] != -1 {
+		fds[1] = {fd = wake_fds[0], events = {.IN}}
+		nfds = 2
+	}
+	if posix.poll(&fds[0], nfds, c.int(timeout_ms)) <= 0 { return 0 }
+
+	if nfds == 2 && .IN in fds[1].revents {
+		drain: [64]byte
+		for posix.read(wake_fds[0], &drain[0], len(drain)) > 0 {}
+	}
+	if .IN in fds[0].revents {
+		return max(int(posix.read(posix.STDIN_FILENO, raw_data(buf), len(buf))), 0)
+	}
+	return 0
 }

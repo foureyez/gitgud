@@ -226,9 +226,9 @@ On macOS Homebrew's lib dir is not on the default linker path:
 | Optimisation | Approach |
 |-------------|----------|
 | Partial refresh | Re-query git only on filesystem change, behind a small per-OS watcher backend (same pattern as `terminal_*.odin`): `inotify` (Linux), `kqueue` (macOS/BSD), `ReadDirectoryChangesW` (Windows); fall back to polling `.git/index` mtime |
-| Async git ops | Long ops (fetch, push, large log walks) on a background thread; progress via shared channel; main loop stays responsive with spinner |
-| Incremental diff | Build a line-start index once per diff load; cache the line count; `Paragraph` jumps straight to the scroll offset and renders only visible lines; widen scroll offsets from `u16` to `int`. Target: 100k-line diff frame < 50 µs (`bash build.sh bench`) |
-| Idle redraws | Skip render + flush when `poll_event` timed out and no state changed |
+| Async git ops (**infrastructure done**: `tui.run_task`, `app.git_spawn`) | Long ops (fetch, push, large log walks) on a background thread; progress via shared channel; main loop stays responsive with spinner |
+| Incremental diff (**done**) | Build a line-start index once per diff load; cache the line count; `Paragraph` jumps straight to the scroll offset and renders only visible lines; widen scroll offsets from `u16` to `int`. Target: 100k-line diff frame < 50 µs (`bash build.sh bench`) |
+| Idle redraws (**done**) | Skip render + flush when `poll_event` timed out and no state changed |
 | Arena allocator | `mem.Arena` per frame for bulk-free with zero fragmentation |
 
 ---

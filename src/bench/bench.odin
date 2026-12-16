@@ -80,16 +80,17 @@ run_scenario :: proc(sc: Scenario) -> (stats: Stats) {
 	term := tui.terminal_create(tui.Rect{0, 0, sc.width, sc.height})
 	defer tui.terminal_free(&term)
 
-	state := app.state_init()
+	state := app.app_init()
 	state.focus = .Diff
 	diff_text: string
 	if sc.diff_lines > 0 {
-		diff_text, state.diff_spans = synthetic_diff(sc.diff_lines)
+		spans: []tui.Span
+		diff_text, spans = synthetic_diff(sc.diff_lines)
+		app.state_set_diff(&state, spans) // indexed once, outside the timed frames
+		delete(spans)
 	}
-	defer if sc.diff_lines > 0 {
-		delete(diff_text)
-		delete(state.diff_spans)
-	}
+	defer app.app_destroy(&state)
+	defer if sc.diff_lines > 0 { delete(diff_text) }
 
 	stats.render = make([]time.Duration, FRAMES)
 	stats.diff = make([]time.Duration, FRAMES)
@@ -97,7 +98,7 @@ run_scenario :: proc(sc: Scenario) -> (stats: Stats) {
 		prof.scope("frame")
 		if sc.scroll {
 			// Jump around so every frame redraws the panel and deep offsets are hit.
-			state.diff_scroll = u16((i * 7919) % max(sc.diff_lines, 1) % 65_536)
+			state.diff_scroll = (i * 7919) % max(sc.diff_lines, 1)
 		}
 
 		start := time.tick_now()

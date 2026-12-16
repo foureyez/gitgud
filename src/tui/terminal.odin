@@ -11,7 +11,9 @@ import "../prof"
 //   _enable_raw_mode()   – save the current mode, switch to raw input + VT output
 //   _disable_raw_mode()  – restore the saved mode
 //   _terminal_size()     – window size in cells (0, 0 if unknown)
-//   _read_input(buf)     – read pending input bytes, waiting at most ~100 ms
+//   _read_input(buf, ms) – wait up to ms (-1 = forever) for input or a wake-up
+//   _wake_init/_wake_destroy/_wake – doorbell that interrupts _read_input
+//   _suspend()           – stop the process until continued (no-op on Windows)
 
 Terminal :: struct {
 	current:   Buffer,
@@ -19,17 +21,25 @@ Terminal :: struct {
 	output:    strings.Builder, // reused render scratch buffer
 	input:     [64]byte, // unparsed input bytes carried between polls
 	input_len: int,
+	paste:     strings.Builder, // bracketed-paste accumulator
 }
 
 @(private)
 raw_enabled: bool
+
+// Alternate screen, hidden cursor, mouse (press/drag/SGR) and bracketed paste.
+@(private)
+ENTER_SEQ :: "\x1b[?1049h\x1b[?25l\x1b[2J\x1b[?1000h\x1b[?1002h\x1b[?1006h\x1b[?2004h"
+@(private)
+LEAVE_SEQ :: "\x1b[0m\x1b[?2004l\x1b[?1006l\x1b[?1002l\x1b[?1000l\x1b[?25h\x1b[?1049l"
 
 // terminal_init switches to raw mode and the alternate screen, and allocates
 // buffers sized to the window. Pair with terminal_destroy.
 init :: proc(allocator := context.allocator) -> Terminal {
 	_enable_raw_mode()
 	raw_enabled = true
-	os.write_string(os.stdout, "\x1b[?1049h\x1b[?25l\x1b[2J")
+	_wake_init()
+	os.write_string(os.stdout, ENTER_SEQ)
 
 	w, h := terminal_size()
 	log.debugf("terminal size %dx%d", w, h)
@@ -39,6 +49,8 @@ init :: proc(allocator := context.allocator) -> Terminal {
 // terminal_destroy restores the terminal and releases all buffers.
 destroy :: proc(t: ^Terminal, allocator := context.allocator) {
 	terminal_restore()
+	_wake_destroy()
+	strings.builder_destroy(&t.paste)
 	terminal_free(t, allocator)
 }
 
@@ -63,7 +75,7 @@ terminal_free :: proc(t: ^Terminal, allocator := context.allocator) {
 // the original terminal mode. Safe to call more than once.
 terminal_restore :: proc() {
 	if !raw_enabled {return}
-	os.write_string(os.stdout, "\x1b[0m\x1b[?25h\x1b[?1049l")
+	os.write_string(os.stdout, LEAVE_SEQ)
 	_disable_raw_mode()
 	raw_enabled = false
 	log.debug("terminal restored")
@@ -171,24 +183,82 @@ terminal_render :: proc(t: ^Terminal) -> string {
 	return strings.to_string(sb^)
 }
 
-// poll_event returns the next input event, waiting up to ~100 ms for input.
-// A window size change resizes the terminal and is reported as Resize_Event.
-// Returns nil when nothing happened.
-poll_event :: proc(t: ^Terminal) -> Event {
-	if terminal_resize(t) {
-		return Resize_Event{t.current.area.width, t.current.area.height}
-	}
+// suspend hands the terminal back to the shell (like Ctrl+Z in vim) and
+// blocks until the process is continued, then re-enters the TUI and forces a
+// full redraw. Call it from the Ctrl+Z key handler. No-op on Windows.
+suspend :: proc(t: ^Terminal) {
+	terminal_restore()
+	_suspend()
+	_enable_raw_mode()
+	raw_enabled = true
+	os.write_string(os.stdout, ENTER_SEQ)
+	terminal_resize(t)
+	for &c in t.previous.content { c = Cell{char = -1} } // never equal to a real cell
+	log.debug("resumed from suspend")
+}
+
+@(private)
+PASTE_START :: "\x1b[200~"
+@(private)
+PASTE_END :: "\x1b[201~"
+
+// poll_event returns the next event: posted events first (see post_event),
+// then terminal resizes, then input. It waits up to timeout_ms (-1 = until
+// something happens) and returns nil on timeout.
+poll_event :: proc(t: ^Terminal, timeout_ms := 100) -> Event {
+	if ev := next_event_ready(t); ev != nil { return ev }
 	if t.input_len == 0 {
 		prof.scope("wait for input") // idle time, not work
-		t.input_len = max(_read_input(t.input[:]), 0)
-		if t.input_len == 0 {return nil}
+		t.input_len = max(_read_input(t.input[:], timeout_ms), 0)
+		if t.input_len == 0 { return next_event_ready(t) }
+	}
+	if t.input_len >= len(PASTE_START) && string(t.input[:len(PASTE_START)]) == PASTE_START {
+		consume_input(t, len(PASTE_START))
+		return read_paste(t)
 	}
 	ev, n := parse_event(t.input[:t.input_len])
 	n = clamp(n, 1, t.input_len)
 	if ev == nil {
 		log.debugf("dropped %d unparsed input byte(s): %q", n, t.input[:n])
 	}
+	consume_input(t, n)
+	return ev
+}
+
+@(private)
+next_event_ready :: proc(t: ^Terminal) -> Event {
+	if ev := next_posted(); ev != nil { return ev }
+	if terminal_resize(t) { return Resize_Event{t.current.area.width, t.current.area.height} }
+	return nil
+}
+
+@(private)
+consume_input :: proc(t: ^Terminal, n: int) {
 	copy(t.input[:], t.input[n:t.input_len])
 	t.input_len -= n
-	return ev
+}
+
+// read_paste collects bytes until the bracketed-paste terminator arrives.
+@(private)
+read_paste :: proc(t: ^Terminal) -> Event {
+	if t.paste.buf == nil { t.paste = strings.builder_make(runtime.heap_allocator()) }
+	strings.builder_reset(&t.paste)
+	for {
+		if t.input_len > 0 {
+			strings.write_bytes(&t.paste, t.input[:t.input_len])
+			t.input_len = 0
+		}
+		if end := strings.index(strings.to_string(t.paste), PASTE_END); end >= 0 {
+			text := strings.clone(strings.to_string(t.paste)[:end], context.temp_allocator)
+			// Anything after the terminator is ordinary input.
+			rest := strings.to_string(t.paste)[end + len(PASTE_END):]
+			n := min(len(rest), len(t.input))
+			copy(t.input[:], rest[:n])
+			t.input_len = n
+			return Paste_Event{text}
+		}
+		t.input_len = max(_read_input(t.input[:], 1000), 0)
+		if t.input_len == 0 && strings.builder_len(t.paste) > 1 << 26 { break } // runaway guard
+	}
+	return nil
 }

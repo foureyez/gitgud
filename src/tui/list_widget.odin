@@ -8,23 +8,28 @@ List_Item :: struct {
 	style: Style,
 }
 
-// List is a scrollable, selectable list of items.
+// List is the render-time configuration of a scrollable, selectable list.
+// The persistent state lives in List_State, owned by the app.
 List :: struct {
 	items:            []List_Item,
 	block:            Maybe(Block),
 	highlight_style:  Style,  // style applied to the selected row
 	highlight_symbol: string, // symbol prepended to the selected row (e.g. "▶ ")
-	selected:         int,
-	offset:           int, // first visible row index
+}
+
+// List_State holds the app's persistent list state across frames.
+List_State :: struct {
+	selected: int,
+	offset:   int, // first visible row index
 }
 
 list_new :: proc(items: []List_Item) -> List {
 	return List{items = items, highlight_style = style_reverse(STYLE_DEFAULT), highlight_symbol = "▶ "}
 }
 
-// list_render draws the list into `buf` inside `area`.
-// l must be a pointer so scroll state can be corrected.
-list_render :: proc(l: ^List, buf: ^Buffer, area: Rect) {
+// list_render draws the list into `buf` inside `area`, updating
+// state.offset so the selection stays visible.
+list_render :: proc(l: List, buf: ^Buffer, area: Rect, state: ^List_State) {
 	prof.scope(#procedure)
 	if rect_is_empty(area) { return }
 
@@ -39,13 +44,13 @@ list_render :: proc(l: ^List, buf: ^Buffer, area: Rect) {
 	symbol_width := min(u16(string_width(l.highlight_symbol)), list_area.width)
 
 	viewport := int(list_area.height)
-	list_scroll_to_selected(l, viewport)
+	list_scroll_to_selected(len(l.items), state, viewport)
 
-	for i := l.offset; i < min(l.offset + viewport, len(l.items)); i += 1 {
-		row := list_area.y + u16(i - l.offset)
+	for i := state.offset; i < min(state.offset + viewport, len(l.items)); i += 1 {
+		row := list_area.y + u16(i - state.offset)
 		item := l.items[i]
 
-		is_selected := i == l.selected
+		is_selected := i == state.selected
 		item_style := item.style
 		if is_selected {
 			item_style = style_patch(item_style, l.highlight_style)
@@ -71,24 +76,24 @@ list_render :: proc(l: ^List, buf: ^Buffer, area: Rect) {
 	}
 }
 
-// list_scroll_to_selected adjusts l.offset so l.selected is always in view.
-list_scroll_to_selected :: proc(l: ^List, viewport_height: int) {
-	if len(l.items) == 0 { return }
-	l.selected = clamp(l.selected, 0, len(l.items) - 1)
+// list_scroll_to_selected adjusts state.offset so state.selected is in view.
+list_scroll_to_selected :: proc(items_len: int, state: ^List_State, viewport_height: int) {
+	if items_len == 0 { return }
+	state.selected = clamp(state.selected, 0, items_len - 1)
 
-	if l.selected < l.offset {
-		l.offset = l.selected
-	} else if l.selected >= l.offset + viewport_height {
-		l.offset = l.selected - viewport_height + 1
+	if state.selected < state.offset {
+		state.offset = state.selected
+	} else if state.selected >= state.offset + viewport_height {
+		state.offset = state.selected - viewport_height + 1
 	}
 }
 
 // list_move_up decrements the selection by 1.
-list_move_up :: proc(l: ^List) {
-	if l.selected > 0 { l.selected -= 1 }
+list_move_up :: proc(state: ^List_State) {
+	if state.selected > 0 { state.selected -= 1 }
 }
 
 // list_move_down increments the selection by 1.
-list_move_down :: proc(l: ^List) {
-	if l.selected < len(l.items) - 1 { l.selected += 1 }
+list_move_down :: proc(state: ^List_State, items_len: int) {
+	if state.selected < items_len - 1 { state.selected += 1 }
 }

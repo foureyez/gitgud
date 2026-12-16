@@ -27,19 +27,29 @@ run :: proc() {
 	term := tui.init()
 	defer tui.destroy(&term)
 
-	state := state_init()
+	app_state := app_init()
+	defer app_destroy(&app_state)
 
+	// Redraw only when something happened; between events the loop blocks in
+	// poll_event (no idle repaints). Posted events and SIGWINCH wake it.
 	for {
 		{
 			prof.scope("frame")
-			render(&state, &term.current)
+			render(&app_state, &term.current)
 			tui.flush(&term)
 			free_all(context.temp_allocator)
 		}
 
-		// Resize_Event needs no handling: poll_event already resized the
-		// terminal and the next render fills the new size.
-		ke, is_key := tui.poll_event(&term).(tui.Key_Event)
-		if is_key && handle_key(&state, ke) { return }
+		// Drain every pending event before the next frame so key repeat and
+		// bursts of worker results cost one repaint.
+		ev := tui.poll_event(&term, -1)
+		for ev != nil {
+			if handle_event(&app_state, ev) { return }
+			if app_state.want_suspend {
+				app_state.want_suspend = false
+				tui.suspend(&term)
+			}
+			ev = tui.poll_event(&term, 0)
+		}
 	}
 }

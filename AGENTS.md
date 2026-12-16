@@ -58,7 +58,8 @@ bash build.sh bench                                      # perf regression check
 - Widgets live in `src/tui/*_widget.odin`.
 - OS-specific code goes only in `src/tui/terminal_posix.odin` / `terminal_windows.odin`
   (selected by `#+build`); they implement `_enable_raw_mode`, `_disable_raw_mode`,
-  `_terminal_size`, `_read_input`. Never import `core:sys/linux` elsewhere.
+  `_terminal_size`, `_read_input(buf, timeout_ms)`, `_wake_init/_wake_destroy/_wake`,
+  `_suspend`. Never import `core:sys/linux` elsewhere.
 - Write text through `buffer_set` / `buffer_set_string` (display-width aware); don't
   advance x by rune count.
 - Widget scratch memory uses `context.temp_allocator`; the main loop frees it per frame.
@@ -66,3 +67,12 @@ bash build.sh bench                                      # perf regression check
   package-level data (see `TAB_TITLES`).
 - Autoformat is disabled (`ols.json`: `enable_format: false`); keep the existing style.
 - Build output goes to `build/` (gitignored) — don't commit binaries.
+- Background work: never touch `App_State` from a worker. Use `app.git_spawn` /
+  `tui.run_task(kind, data, work)`; the result arrives as `tui.Custom_Event` in
+  `handle_custom` (add a `Task_Kind`). Workers must not rely on the UI thread's
+  `context.temp_allocator`.
+- Keys are data: add a `Binding` to `BINDINGS` in `app/state.odin` (plus an `Action`)
+  instead of extending a switch; the help bar and `?` popup pick it up. Binding tables
+  can't call procs at package scope — use struct literals (`{key = .Char, char = 'x'}`).
+- Stateful widgets take app-owned state (`List_State`, `Tabs_State`); paragraphs take
+  `paragraph_index` output — index once at load, never per frame.

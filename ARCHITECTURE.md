@@ -98,10 +98,13 @@ src/tui/
 ├── rect.odin              Rect geometry primitive
 ├── buffer.odin            Cell, Buffer, display-width aware writes
 ├── layout.odin            Constraint-based layout engine
-├── terminal.odin          Init/restore, resize, batched ANSI flush, poll_event
-├── terminal_posix.odin    termios / ioctl backend   (#+build linux, darwin, *bsd)
-├── terminal_windows.odin  Console API backend       (#+build windows)
-├── events.odin            Key types + escape sequence parser
+├── terminal.odin          Init/restore, resize, batched ANSI flush, poll_event, suspend
+├── terminal_posix.odin    termios / ioctl / poll+pipe doorbell (#+build linux, darwin, *bsd)
+├── terminal_windows.odin  Console API / event-handle doorbell  (#+build windows)
+├── events.odin            Key/Mouse/Paste/Custom events + escape sequence parser
+├── queue.odin             post_event (any thread → UI) + run_task background workers
+├── bindings.odin          Binding table, binding_find, hints_render (help bar)
+├── popup.odin             buffer_clear, rect_centered
 ├── block_widget.odin      Block widget  (borders, titles)
 ├── list_widget.odin       List widget   (scrollable, selectable)
 ├── paragraph_widget.odin  Paragraph widget (multi-span, aligned)
@@ -132,9 +135,35 @@ keeps the remaining bytes in `Terminal.input` and parses them on the next
 call before reading again, so no keystrokes are lost when several arrive
 in one read.
 
-**Resize by polling.** `poll_event` compares the window size with the buffer
-size on every call. This replaces a SIGWINCH handler, has no async-signal
-concerns, and works identically on Windows.
+**One event stream, any thread can post into it.** `poll_event` returns, in
+order: events from `post_event` (unbounded mutex-guarded queue), a resize, then
+terminal input. `post_event` also rings a doorbell (a pipe on POSIX, an event
+handle on Windows) so a blocked `poll_event(&term, -1)` wakes immediately.
+SIGWINCH rings the same doorbell on POSIX; on Windows resize records wake the
+stdin wait. The queue is unbounded on purpose: a fixed-size channel deadlocks
+when workers block on a busy UI thread. `Custom_Event{kind, data}` carries
+app-defined worker results (the handler owns `data`).
+
+**Background tasks.** `run_task(kind, data, work)` runs `work` on a thread and
+posts `Custom_Event{kind, result}`. The worker gets the caller's logger and
+allocator but its *own* temp allocator (copying the UI thread's context would
+share an arena that is freed every frame). The app wraps this as `git_spawn`
+(`app/tasks.odin`), which runs `git <args>` via `os.process_exec`.
+
+**Widget / state split (ratatui `StatefulWidget`).** `List`/`Tabs` are
+render-time config; `List_State{selected, offset}` / `Tabs_State{selected}` are
+app-owned and mutated during render (e.g. offset follows selection).
+
+**Paragraph line index.** `paragraph_index(spans, wrap_width)` splits spans into
+`Paragraph_Lines` once at load; `Paragraph.lines[scroll:scroll+height]` is all
+render touches, so frame cost is independent of content length.
+
+**Bindings are data.** One `[]Binding(Action)` table per context drives key
+dispatch (`binding_find`) *and* the status-bar help (`hints_render`), so they
+cannot drift. Mouse: SGR 1006 reports parse to `Mouse_Event`; the app stores
+widget rects each frame and hit-tests with `rect_contains` / `tabs_hit`.
+Bracketed paste arrives as one `Paste_Event`. `suspend(&term)` (Ctrl+Z) hands
+the terminal back to the shell and redraws fully on resume.
 
 **Terminal is always restored.** `terminal_destroy` (normal exit) and
 `assertion_failure_proc` (panic / failed assert) both call the idempotent
@@ -203,18 +232,18 @@ off-screen.
 ```
 loop:
   render(state, &term.current)   // pure: state → buffer
-  terminal_flush(&term)          // effectful: buffer → stdout
+  flush(&term)                   // effectful: buffer → stdout
   free_all(context.temp_allocator)
-  ev := poll_event(&term)        // effectful: stdin / window size → event
-  if ev != nil:
-    handle_event(&state, ev)     // pure: (state, event) → state'
-    if state.git_dirty:
-      refresh_git(&state)        // effectful: libgit2 → state.git_*
+  ev := poll_event(&term, -1)    // blocks until input / posted event / resize
+  while ev != nil:               // drain the burst, then repaint once
+    handle_event(&state, ev)     // (state, event) → state'; may git_spawn(...)
+    ev = poll_event(&term, 0)
   goto loop
 ```
 
-The loop never blocks in `render` or `handle_event`; only `poll_event`
-introduces latency (at most 100 ms on every platform).
+The loop never blocks in `render` or `handle_event`; slow work (git) runs in
+`run_task` workers that post results back. The app only repaints after an
+event, so an idle app uses no CPU and writes no bytes.
 
 ---
 
@@ -244,31 +273,23 @@ worth revisiting when Phase 3 adds background git threads.
 
 | Scenario | render p50 | diff+encode p50 |
 |----------|-----------:|----------------:|
-| idle (no changes), 80x24 | 7 µs | 2 µs |
-| scrolling, 80x24, 1k-line diff | 18 µs | 4 µs |
-| scrolling, 80x24, 100k-line diff | **935 µs** | 4 µs |
-| scrolling, 400x120, 100k-line diff | **979 µs** | 51 µs |
+| idle (no changes), 80x24 | 6.5 µs | 1.5 µs |
+| scrolling, 80x24, 1k-line diff | 8 µs | 3.4 µs |
+| scrolling, 80x24, 100k-line diff | **8 µs** | 3.4 µs |
+| scrolling, 400x120, 100k-line diff | 40 µs | 53 µs |
 
-Render cost scales with **diff length, not screen size**. The trace attributes
-it to:
-
-1. `paragraph_line_count` — ~70 % of frame time: the app recounts every line
-   of the diff each frame to clamp the scroll offset and size the scrollbar.
-2. `paragraph_render` — ~17 %: walks all spans from the top until it reaches
-   the scroll offset.
-
-Everything else (`terminal_render`, borders, list, layout) is in the
-single-digit µs. `diff_scroll` / `Paragraph.scroll` are `u16`, which also caps
-scrolling at 65 535 lines.
+Render cost is independent of diff length: before the line index it was
+935 µs at 100k lines (`paragraph_line_count` ~70 %, `paragraph_render` skip-scan
+~17 %). The one-time `paragraph_index` cost is paid at load.
 
 ## Phase 3 — Performance Strategies
 
 | Problem | Strategy |
 |---------|----------|
 | Redundant git re-queries | Per-OS watcher on the worktree and `.git/` (`inotify` / `kqueue` / `ReadDirectoryChangesW`) — only refresh when files change |
-| Blocking git ops (fetch, push) | Spawn a thread; communicate via a lock-free channel; show spinner in UI |
-| Large diffs (10k+ lines) | Index line starts once when the diff is loaded (cached line count); `Paragraph` takes the index and jumps straight to the scroll offset, rendering only visible lines; widen scroll offsets to `int` |
-| Idle redraws | The loop re-renders on every 100 ms poll timeout; skip render+flush when no event arrived and nothing changed |
+| Blocking git ops (fetch, push) | **Done:** `git_spawn` → `tui.run_task` worker → `Custom_Event` result; UI shows a busy indicator |
+| Large diffs (10k+ lines) | **Done:** `paragraph_index` built once; render touches only visible rows; scroll is `int` |
+| Idle redraws | **Done:** loop blocks in `poll_event(-1)`; repaint only after events |
 | Per-frame allocations | `mem.Arena` reset each frame — bulk-free in O(1), zero fragmentation |
 | Terminal write volume | Already minimised by the cell diff in `terminal_flush`; future: RLE encoding of repeated cells |
 
@@ -293,7 +314,7 @@ git/
 
 tui/
     ├── prof (no-op unless -define:PROFILE=true)
-    ├── base:runtime, core:os, core:strings
+    ├── base:runtime, core:os, core:strings, core:sync, core:thread, core:log
     ├── core:unicode, core:unicode/utf8
     ├── core:sys/posix + libc ioctl   (posix backend only)
     └── core:sys/windows, core:unicode/utf16   (windows backend only)

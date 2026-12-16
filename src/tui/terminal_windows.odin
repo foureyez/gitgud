@@ -42,11 +42,33 @@ _terminal_size :: proc() -> (width, height: u16) {
 	return u16(w.Right - w.Left + 1), u16(w.Bottom - w.Top + 1)
 }
 
-// _read_input waits up to 100 ms for console input and converts the UTF-16
+wake_event: win.HANDLE
+
+_wake_init :: proc() {
+	if wake_event == nil { wake_event = win.CreateEventW(nil, false, false, nil) }
+}
+
+_wake_destroy :: proc() {
+	if wake_event != nil { win.CloseHandle(wake_event) }
+	wake_event = nil
+}
+
+// _wake interrupts a blocked _read_input; safe from any thread.
+_wake :: proc "contextless" () {
+	if wake_event != nil { win.SetEvent(wake_event) }
+}
+
+// _suspend is a no-op: Windows consoles have no job control.
+_suspend :: proc() {}
+
+// _read_input waits up to timeout_ms (-1 = forever) for console input and converts the UTF-16
 // characters of key-down events (VT sequences included) to UTF-8.
-_read_input :: proc(buf: []byte) -> int {
+_read_input :: proc(buf: []byte, timeout_ms: int) -> int {
 	stdin := win.GetStdHandle(win.STD_INPUT_HANDLE)
-	if win.WaitForSingleObject(stdin, 100) != win.WAIT_OBJECT_0 { return 0 }
+	handles := [2]win.HANDLE{stdin, wake_event}
+	count_h := win.DWORD(2 if wake_event != nil else 1)
+	timeout := win.INFINITE if timeout_ms < 0 else win.DWORD(timeout_ms)
+	if win.WaitForMultipleObjects(count_h, &handles[0], false, timeout) != win.WAIT_OBJECT_0 { return 0 }
 
 	records: [16]win.INPUT_RECORD
 	count: win.DWORD

@@ -47,7 +47,13 @@ The Odin version used by CI is pinned in [`.github/actions/setup-odin`](.github/
 | `Tab`       | Toggle focus (Files ↔ Diff) |
 | `j` / `↓`  | Move down / scroll diff     |
 | `k` / `↑`  | Move up / scroll diff       |
+| `PgUp` / `PgDn`, `g` / `G` | Page, top / bottom |
+| `r`         | Refresh git status in the background |
+| `?`         | Keybinding help popup       |
+| `Ctrl+Z`    | Suspend to the shell        |
 | `q` / `Ctrl+C` | Quit                     |
+
+Mouse: click tabs/panels/files, wheel scrolls the panel under the cursor.
 
 ## Project Structure
 

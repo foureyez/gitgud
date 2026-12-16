@@ -52,10 +52,51 @@ Resize_Event :: struct {
 	width, height: u16,
 }
 
+Mouse_Kind :: enum {
+	Down,
+	Up,
+	Drag,
+	Move,
+	Scroll_Up,
+	Scroll_Down,
+	Scroll_Left,
+	Scroll_Right,
+}
+
+Mouse_Button :: enum {
+	None,
+	Left,
+	Middle,
+	Right,
+}
+
+// Mouse_Event coordinates are 0-based cell positions.
+Mouse_Event :: struct {
+	kind:   Mouse_Kind,
+	button: Mouse_Button,
+	x, y:   u16,
+	mods:   Modifier_Keys,
+}
+
+// Paste_Event carries bracketed-paste text (owned by the frame's temp allocator).
+Paste_Event :: struct {
+	text: string,
+}
+
+// Custom_Event is how background workers report to the UI thread: kind is an
+// app-defined tag, data an app-owned payload the handler must free.
+Custom_Event :: struct {
+	kind: int,
+	data: rawptr,
+}
+
 // Event is nil when there is nothing to process (read timed out).
 Event :: union {
 	Key_Event,
+	Mouse_Event,
 	Resize_Event,
+	Paste_Event,
+	Custom_Event,
 }
 
 // parse_event decodes the first event in `data` and returns it together with
@@ -104,6 +145,7 @@ parse_event :: proc(data: []byte) -> (Event, int) {
 // parse_csi handles the part of a CSI sequence after ESC [ : <params> <final>.
 @(private)
 parse_csi :: proc(data: []byte) -> (Event, int) {
+	if len(data) > 0 && data[0] == '<' { return parse_sgr_mouse(data[1:]) }
 	params: [4]int
 	idx := 0
 	for b, i in data {
@@ -193,4 +235,49 @@ TILDE_KEYS := [25]Key {
 tilde_key :: proc(code, mod_param: int) -> Event {
 	if code < 0 || code >= len(TILDE_KEYS) || TILDE_KEYS[code] == .None { return nil }
 	return Key_Event{key = TILDE_KEYS[code], mods = decode_mods(mod_param)}
+}
+
+// parse_sgr_mouse decodes SGR extended mouse reports (ESC [ < b ; x ; y M/m).
+@(private)
+parse_sgr_mouse :: proc(data: []byte) -> (Event, int) {
+	params: [3]int
+	idx := 0
+	for b, i in data {
+		switch b {
+		case '0' ..= '9':
+			if idx < len(params) { params[idx] = params[idx] * 10 + int(b - '0') }
+		case ';':
+			idx += 1
+		case 'M', 'm':
+			cb := params[0]
+			ev := Mouse_Event {
+				x = u16(max(params[1] - 1, 0)),
+				y = u16(max(params[2] - 1, 0)),
+			}
+			if cb & 4 != 0 { ev.mods += {.Shift} }
+			if cb & 8 != 0 { ev.mods += {.Alt} }
+			if cb & 16 != 0 { ev.mods += {.Ctrl} }
+			switch {
+			case cb & 64 != 0:
+				// Wheel: low 2 bits pick direction.
+				switch cb & 3 {
+				case 0: ev.kind = .Scroll_Up
+				case 1: ev.kind = .Scroll_Down
+				case 2: ev.kind = .Scroll_Left
+				case 3: ev.kind = .Scroll_Right
+				}
+				ev.button = .None
+			case cb & 32 != 0:
+				// Motion: button 3 means no button held.
+				btn := cb & 3
+				ev.kind = .Move if btn == 3 else .Drag
+				ev.button = Mouse_Button(btn + 1) if btn < 3 else .None
+			case:
+				ev.kind = .Down if b == 'M' else .Up
+				ev.button = Mouse_Button((cb & 3) + 1) if cb & 3 < 3 else .None
+			}
+			return ev, i + 2 // include the leading '<'
+		}
+	}
+	return nil, len(data) + 1
 }

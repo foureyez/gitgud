@@ -85,3 +85,28 @@ test_poll_event_drains_queued_input :: proc(t: ^testing.T) {
 	testing.expect_value(t, poll_event(&term), Event(Key_Event{key = .Char, char = 'q'}))
 	testing.expect_value(t, term.input_len, 0)
 }
+
+@(test)
+test_parse_sgr_mouse :: proc(t: ^testing.T) {
+	ev, n := parse_event(transmute([]byte)string("\x1b[<0;10;5M"))
+	m, ok := ev.(Mouse_Event)
+	testing.expect(t, ok)
+	testing.expect_value(t, n, 10)
+	testing.expect_value(t, m.kind, Mouse_Kind.Down)
+	testing.expect_value(t, m.button, Mouse_Button.Left)
+	testing.expect_value(t, m.x, 9)
+	testing.expect_value(t, m.y, 4)
+
+	ev, _ = parse_event(transmute([]byte)string("\x1b[<0;10;5m"))
+	m, _ = ev.(Mouse_Event)
+	testing.expect_value(t, m.kind, Mouse_Kind.Up)
+
+	ev, _ = parse_event(transmute([]byte)string("\x1b[<65;1;1M"))
+	m, _ = ev.(Mouse_Event)
+	testing.expect_value(t, m.kind, Mouse_Kind.Scroll_Down)
+
+	ev, _ = parse_event(transmute([]byte)string("\x1b[<32;3;4M"))
+	m, _ = ev.(Mouse_Event)
+	testing.expect_value(t, m.kind, Mouse_Kind.Drag)
+	testing.expect_value(t, m.button, Mouse_Button.Left)
+}

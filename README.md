@@ -4,7 +4,7 @@ A fast, keyboard-driven git TUI client written in [Odin](https://odin-lang.org/)
 
 The screen layout and much of the interaction model (stacked lists on the left, the diff on the
 right, tabs inside the Branches pane, number keys to jump between panes) are **inspired by [lazygit](https://github.com/jesseduffield/lazygit)**.
-the speed goals come from [gitui](https://github.com/gitui-org/gitui). 
+The speed goals come from [gitui](https://github.com/gitui-org/gitui).
 
 ## Contents
 

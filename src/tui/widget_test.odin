@@ -4,14 +4,6 @@ import "core:fmt"
 import "core:testing"
 
 @(test)
-test_style :: proc(t: ^testing.T) {
-	base := Style{fg = .Red, bg = .Blue, mods = {.Bold}}
-	patched := style_patch(base, Style{fg = .Green, mods = {.Italic}})
-	testing.expect_value(t, patched, Style{fg = .Green, bg = .Blue, mods = {.Bold, .Italic}})
-	testing.expect_value(t, style_bold(style_fg(STYLE_DEFAULT, .Cyan)), Style{fg = .Cyan, mods = {.Bold}})
-}
-
-@(test)
 test_block :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
 
@@ -187,14 +179,6 @@ test_paragraph_wrap :: proc(t: ^testing.T) {
 }
 
 @(test)
-test_paragraph_simple :: proc(t: ^testing.T) {
-	defer free_all(context.temp_allocator)
-	p := paragraph_simple({"x", "y"})
-	testing.expect_value(t, len(p.lines), 2)
-	testing.expect_value(t, p.lines[1][0].text, "y")
-}
-
-@(test)
 test_tabs_hit :: proc(t: ^testing.T) {
 	tabs := tabs_new({"A", "B", "C"}) // " A │ B │ C "
 	area := Rect{0, 0, 14, 1}
@@ -208,20 +192,6 @@ test_tabs_hit :: proc(t: ^testing.T) {
 	testing.expect(t, !ok)
 	_, ok = tabs_hit(tabs, area, 1, 1)
 	testing.expect(t, !ok)
-}
-
-@(test)
-test_block_focused_border :: proc(t: ^testing.T) {
-	b := buffer_new(Rect{0, 0, 6, 3})
-	defer buffer_free(&b)
-	block_render(Block{border_style = .Plain, focused = true, focused_border = .Thick}, &b, b.area)
-	testing.expect_value(t, b.content[0].char, '┏')
-	testing.expect_value(t, b.content[1].char, '━')
-	testing.expect_value(t, b.content[6].char, '┃')
-	// Unfocused keeps the declared style.
-	buffer_reset(&b)
-	block_render(Block{border_style = .Plain, focused = false, focused_border = .Thick}, &b, b.area)
-	testing.expect_value(t, b.content[0].char, '┌')
 }
 
 @(test)

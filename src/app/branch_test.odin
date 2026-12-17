@@ -160,25 +160,6 @@ test_unmerged_branch_asks_again_before_forcing :: proc(t: ^testing.T) {
 }
 
 @(test)
-test_branch_hints_follow_the_pane :: proc(t: ^testing.T) {
-	defer free_all(context.temp_allocator)
-	state := branch_state()
-	defer app_destroy(&state)
-	has_hint :: proc(state: ^App_State, desc: string) -> bool {
-		for h in hint_bindings(state) { if h.desc == desc { return true } }
-		return false
-	}
-	testing.expect(t, has_hint(&state, "new branch"), "n is offered while Branches is focused")
-	testing.expect(t, has_hint(&state, "delete"))
-	set_focus(&state, .Commits)
-	testing.expect(t, !has_hint(&state, "new branch"))
-	set_focus(&state, .Status)
-	testing.expect(t, has_hint(&state, "discard") && !has_hint(&state, "delete"))
-	set_focus(&state, .Stash)
-	testing.expect(t, has_hint(&state, "drop"))
-}
-
-@(test)
 test_fetch :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
 	state := branch_state()

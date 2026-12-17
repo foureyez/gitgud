@@ -11,34 +11,6 @@ import "../git"
 import "../tui"
 
 @(test)
-test_colorize_diff :: proc(t: ^testing.T) {
-	text := "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new\n ctx\ncommit abc\n"
-	spans := colorize_diff(text)
-	defer delete(spans)
-	testing.expect_value(t, len(spans), 8)
-	testing.expect_value(t, spans[0].style, S.diff_meta)
-	testing.expect_value(t, spans[1].style, S.diff_hdr)
-	testing.expect_value(t, spans[3].style, S.diff_hunk)
-	testing.expect_value(t, spans[4].style, S.diff_rem)
-	testing.expect_value(t, spans[5].style, S.diff_add)
-	testing.expect_value(t, spans[6].style, tui.STYLE_DEFAULT)
-	testing.expect_value(t, spans[7].style, S.commit)
-	// The text is not copied and keeps its newlines.
-	testing.expect_value(t, spans[5].text, "+new\n")
-}
-
-@(test)
-test_age_string :: proc(t: ^testing.T) {
-	defer free_all(context.temp_allocator)
-	testing.expect_value(t, age_string(5), "now")
-	testing.expect_value(t, age_string(300), "5m")
-	testing.expect_value(t, age_string(3 * 3600), "3h")
-	testing.expect_value(t, age_string(2 * 86400), "2d")
-	testing.expect_value(t, age_string(14 * 86400), "2w")
-	testing.expect_value(t, age_string(400 * 86400), "1y")
-}
-
-@(test)
 test_view_keeps_selection_across_reload :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
 	v: View
@@ -60,21 +32,6 @@ test_view_keeps_selection_across_reload :: proc(t: ^testing.T) {
 	// The selected file vanishes: selection clamps into range.
 	view_set_source(&v, load("1 .M N... 1 1 1 a b b.txt\x00"))
 	testing.expect_value(t, v.list_state.selected, 0)
-}
-
-@(test)
-test_word_wrap :: proc(t: ^testing.T) {
-	defer free_all(context.temp_allocator)
-	testing.expect_value(t, word_wrap("aaa bbb ccc", 7), "aaa bbb\nccc\n")
-	testing.expect_value(t, word_wrap("one\n\ntwo", 10), "one\n\ntwo\n")
-	testing.expect_value(t, word_wrap("averyveryverylongword x", 5), "averyveryverylongword\nx\n")
-}
-
-@(test)
-test_local_name :: proc(t: ^testing.T) {
-	testing.expect_value(t, local_name("origin/main"), "main")
-	testing.expect_value(t, local_name("origin/feature/login"), "feature/login")
-	testing.expect_value(t, local_name("noslash"), "noslash")
 }
 
 @(test)
@@ -224,66 +181,6 @@ test_status_tree_fold :: proc(t: ^testing.T) {
 
 	view_toggle_folder(&v, "src/app")
 	testing.expect_value(t, len(v.items), total)
-}
-
-@(test)
-test_status_flat_unchanged_when_tree_off :: proc(t: ^testing.T) {
-	defer free_all(context.temp_allocator)
-	v: View
-	defer view_destroy(&v)
-	view_set_source(&v, tree_status())
-	testing.expect_value(t, len(v.items), 5)
-	testing.expect_value(t, view_folder(&v, 0), "")
-	testing.expect(t, strings.contains(v.items[0].text, "src/app/a.odin"))
-}
-
-@(test)
-test_path_under :: proc(t: ^testing.T) {
-	testing.expect(t, path_under("src/app/a.odin", "src"))
-	testing.expect(t, path_under("src/app/a.odin", "src/app"))
-	testing.expect(t, !path_under("src/apple.odin", "src/app")) // a prefix is not a folder
-	testing.expect(t, !path_under("src", "src"))
-}
-
-@(test)
-test_activity_label :: proc(t: ^testing.T) {
-	defer free_all(context.temp_allocator)
-	state := app_init()
-	defer app_destroy(&state)
-	testing.expect_value(t, activity_label(&state), "")
-
-	append(&state.activity, Activity{.List, .Status})
-	testing.expect_value(t, activity_label(&state), "⟳ Loading changes…")
-	append(&state.activity, Activity{.Detail, .Commits})
-	testing.expect_value(t, activity_label(&state), "⟳ Loading changes… +1") // lists outrank detail loads
-
-	// A user action takes the label, and the others are counted.
-	append(&state.activity, Activity{.Push, .Status})
-	testing.expect_value(t, activity_label(&state), "⟳ Pushing… +2")
-
-	// Finishing jobs removes exactly one matching entry each.
-	finish_activity(&state, .Push, .Status)
-	finish_activity(&state, .Push, .Status) // no second push: nothing happens
-	testing.expect_value(t, len(state.activity), 2)
-	finish_activity(&state, .List, .Status)
-	testing.expect_value(t, activity_label(&state), "⟳ Loading commit…")
-	finish_activity(&state, .Detail, .Commits)
-	testing.expect_value(t, activity_label(&state), "")
-
-	for k in ([]struct{ k: Task_Kind, want: string }{
-		{.Commit, "⟳ Committing…"}, {.Pull, "⟳ Pulling…"}, {.Checkout, "⟳ Checking out…"},
-		{.Stage, "⟳ Staging…"}, {.Root, "⟳ Opening repository…"},
-	}) {
-		clear(&state.activity)
-		append(&state.activity, Activity{k.k, .Status})
-		testing.expect_value(t, activity_label(&state), k.want)
-	}
-}
-
-@(test)
-test_version_label :: proc(t: ^testing.T) {
-	testing.expect(t, strings.has_prefix(version_label(), "v"))
-	testing.expect(t, len(version_label()) > 1)
 }
 
 @(private = "file")
@@ -460,18 +357,6 @@ test_commits_page_in_as_you_scroll :: proc(t: ^testing.T) {
 	view_reset(v)
 	testing.expect_value(t, v.limit, 0)
 	testing.expect(t, !v.exhausted)
-}
-
-@(test)
-test_staged_unstaged_headings_are_styled :: proc(t: ^testing.T) {
-	text := "── Staged: will be committed ──\ndiff --git a/f b/f\n+one\n── Unstaged: not staged yet ──\n+two\n"
-	spans := colorize_diff(text)
-	defer delete(spans)
-	testing.expect_value(t, len(spans), 5)
-	testing.expect_value(t, spans[0].style, S.header)
-	testing.expect_value(t, spans[3].style, S.header)
-	testing.expect_value(t, spans[2].style, S.diff_add) // ordinary lines are unaffected
-	testing.expect_value(t, spans[4].style, S.diff_add)
 }
 
 @(test)

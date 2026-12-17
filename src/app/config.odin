@@ -11,32 +11,43 @@ import "../git"
 
 CONFIG_NAME :: "config"
 
-// The generated config file is a template compiled into the binary (#load, nothing is read
-// at runtime). {themes} and {keys} are filled in from the theme and key tables.
+// The config file created on first run is this header, compiled into the binary
+// (#load): it only ever holds settings the user actually changed, so an upgrade
+// never has to rewrite it. Every option is documented in the palette and the README.
 @(private = "file")
-DEFAULT_CONFIG_TEMPLATE :: #load("default_config.conf", string)
+DEFAULT_CONFIG_HEAD :: #load("default_config.conf", string)
 
-// Color_Mode is the `colors` setting: detect the terminal's colour depth, or force one.
-Color_Mode :: enum {
-	Auto,
-	True_Color,
-	Ansi256,
-	Ansi16,
+// new_config_text is the header with Unix line endings: a Windows checkout may
+// have turned them into CRLF.
+@(private = "package")
+default_config_text :: proc() -> string {
+	out, _ := strings.replace_all(DEFAULT_CONFIG_HEAD, "\r\n", "\n", context.temp_allocator)
+	return out
 }
 
 Config :: struct {
 	log_level:     log.Level,
 	log_enabled:   bool,
 	log_max_size:  i64,
-	status_tree:   bool, // Status pane as a folder tree (false: flat list)
-	left_width:    int, // percent of the screen taken by the left column
-	theme:         int, // index into THEMES
-	colors:        Color_Mode,
+	status_tree:   bool,              // Status pane as a folder tree (false: flat list)
+	left_width:    int,               // percent of the screen taken by the left column
+	theme:         int,               // index into THEMES
 	pull_strategy: git.Pull_Strategy,
-	auto_refresh:  bool, // reload on terminal focus and when git's files change
-	keys:          [Action]string, // key.<action> overrides (owned)
-	key_set:       [Action]bool,
-	warnings:      [dynamic]string, // problems found while reading (owned); logged once the logger exists
+	auto_refresh:  bool,              // reload on terminal focus and when git's files change
+	keys:          [Action]string,    // key.<action> overrides, "" = not set ("none" unbinds) (owned)
+	warnings:      [dynamic]string,   // problems found while reading (owned); logged once the logger exists
+}
+
+
+// config_init loads the user's config file (creating the directory and a header
+// file on first run) and returns it on the heap: the App_State owns the single
+// object from then on and frees it in app_destroy.
+config_init :: proc() -> ^Config {
+	dir := config_dir(context.temp_allocator)
+	if dir != "" { _ = os.make_directory_all(dir) } 
+	cfg := new(Config)
+	cfg^ = config_load(dir)
+	return cfg
 }
 
 config_destroy :: proc(cfg: ^Config) {
@@ -46,51 +57,21 @@ config_destroy :: proc(cfg: ^Config) {
 	cfg^ = {}
 }
 
-// default_config_text is the file written on first run; the key section is
-// generated from KEY_INFO so it can never drift from the real defaults.
-default_config_text :: proc() -> string {
-	// A Windows checkout may have turned the template's line endings into CRLF.
-	text, _ := strings.replace_all(DEFAULT_CONFIG_TEMPLATE, "\r\n", "\n", context.temp_allocator)
-	text = strings.trim_right(text, "\n")
-
-	themes := strings.builder_make(context.temp_allocator)
-	col := 1
-	for t, i in THEMES {
-		name_len := len(t.name) + 2
-		if col + name_len > 88 { // wrap the comment
-			strings.write_string(&themes, "\n#")
-			col = 1
-		}
-		fmt.sbprintf(&themes, " %s%s", t.name, "," if i < len(THEMES) - 1 else "")
-		col += name_len
-	}
-	keys := strings.builder_make(context.temp_allocator)
-	for info in KEY_INFO {
-		if info.name != "" { fmt.sbprintf(&keys, "# key.%s = %s\n", info.name, info.keys) }
-	}
-
-	text, _ = strings.replace(text, "{themes}", strings.to_string(themes), 1, context.temp_allocator)
-	text, _ = strings.replace(text, "{keys}", strings.to_string(keys), 1, context.temp_allocator)
-	return text
-}
-
-// config_init creates the config directory (when missing) and loads the
-// config, writing the default file on first run.
-config_init :: proc() -> Config {
-	dir := config_dir(context.temp_allocator)
-	if dir != "" { _ = os.make_directory_all(dir) } // an existing directory is fine
-	return config_load(dir)
-}
-
-config_load :: proc(dir: string) -> Config {
-	cfg := Config {
+// config_default is a Config with every built-in default; config_load layers the
+// file on top and app_init starts from it before any file is applied.
+config_default :: proc() -> Config {
+	return {
 		log_level    = .Info,
 		log_enabled  = true,
-		log_max_size = 1 << 20,
+		log_max_size = 1 << 20, // 1MB
 		status_tree  = true,
 		left_width   = 38,
 		auto_refresh = true,
 	}
+}
+
+config_load :: proc(dir: string) -> Config {
+	cfg := config_default()
 
 	if dir == "" { return cfg }
 	path, _ := filepath.join({dir, CONFIG_NAME}, context.temp_allocator)
@@ -103,10 +84,8 @@ config_load :: proc(dir: string) -> Config {
 	return config_parse(string(data), cfg)
 }
 
-// config_parse applies `key = value` lines of `text` on top of `cfg`.
-// Problems are collected in cfg.warnings instead of aborting.
 config_parse :: proc(text: string, base: Config) -> Config {
-	cfg := base
+	cfg := base 
 	warn :: proc(cfg: ^Config, format: string, args: ..any) { append(&cfg.warnings, fmt.aprintf(format, ..args)) }
 
 	for raw in strings.split_lines(text, context.temp_allocator) {
@@ -118,12 +97,10 @@ config_parse :: proc(text: string, base: Config) -> Config {
 
 		switch key {
 		case "log_level":
-			if lvl, ok := log_level_parse(value); ok {
+			if lvl, ok := parse_log_level(value); ok {
 				cfg.log_level, cfg.log_enabled = lvl, true
-			} else if strings.equal_fold(value, "off") {
-				cfg.log_enabled = false
 			} else {
-				warn(&cfg, "log_level = %s: expected off, debug, info, warn or error", value)
+				warn(&cfg, "log_level = %s: expected debug, info, warn or error", value)
 			}
 		case "log_max_size":
 			if size, ok := strconv.parse_int(value, 10); ok && size > 0 {
@@ -149,41 +126,54 @@ config_parse :: proc(text: string, base: Config) -> Config {
 			} else {
 				warn(&cfg, "theme = %s: unknown theme (available: %s)", value, theme_names())
 			}
-		case "colors":
-			switch {
-			case strings.equal_fold(value, "auto"): cfg.colors = .Auto
-			case strings.equal_fold(value, "truecolor"), strings.equal_fold(value, "24bit"): cfg.colors = .True_Color
-			case value == "256": cfg.colors = .Ansi256
-			case value == "16": cfg.colors = .Ansi16
-			case: warn(&cfg, "colors = %s: expected auto, truecolor, 256 or 16", value)
-			}
 		case "auto_refresh":
-			switch strings.to_lower(value, context.temp_allocator) {
-			case "true", "on", "yes", "1": cfg.auto_refresh = true
-			case "false", "off", "no", "0": cfg.auto_refresh = false
-			case: warn(&cfg, "auto_refresh = %s: expected true or false", value)
+			if b, ok := parse_bool(value); ok {
+				cfg.auto_refresh = b
+			} else {
+				warn(&cfg, "auto_refresh = %s: expected true or false", value)
 			}
 		case "pull_strategy":
-			if strategy, ok := git.pull_strategy_parse(value); ok {
+			if strategy, ok := parse_pull_strategy(value); ok {
 				cfg.pull_strategy = strategy
 			} else {
 				warn(&cfg, "pull_strategy = %s: expected ff-only, merge or rebase", value)
 			}
 		case:
-			if !strings.has_prefix(key, "key.") {
+			prefix, _, name := strings.partition(key, ".")
+			switch prefix {
+			case "key":
+				if a, ok := action_by_name(name); ok {
+					delete(cfg.keys[a])
+					cfg.keys[a] = strings.clone(value)
+				} else {
+					warn(&cfg, "%s: unknown action", key)
+				}
+			case:
 				warn(&cfg, "%s: unknown setting", key)
-			} else if a, ok := action_by_name(key[len("key."):]); ok {
-				delete(cfg.keys[a])
-				cfg.keys[a], cfg.key_set[a] = strings.clone(value), true
-			} else {
-				warn(&cfg, "%s: unknown action", key)
 			}
 		}
 	}
 	return cfg
 }
 
-log_level_parse :: proc(s: string) -> (log.Level, bool) {
+parse_pull_strategy :: proc(s: string) -> (git.Pull_Strategy, bool) {
+	switch {
+	case strings.equal_fold(s, "ff-only"), strings.equal_fold(s, "ff_only"): return .FF_Only, true
+	case strings.equal_fold(s, "merge"): return .Merge, true
+	case strings.equal_fold(s, "rebase"): return .Rebase, true
+	}
+	return {}, false
+}
+
+parse_bool :: proc(s: string) -> (bool, bool) {
+	switch strings.to_lower(s, context.temp_allocator) {
+	case "true", "on", "yes", "1": return true, true
+	case "false", "off", "no", "0": return false, true
+	}
+	return false, false
+}
+
+parse_log_level :: proc(s: string) -> (log.Level, bool) {
 	switch {
 	case strings.equal_fold(s, "debug"):
 		return .Debug, true

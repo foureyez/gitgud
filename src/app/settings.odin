@@ -30,7 +30,7 @@ restyle_detail :: proc(v: ^View) {
 // change itself happens in settings_flush, between frames on the main thread:
 // the UI thread is the only writer of S, and nothing else has to be locked.
 settings_apply_theme :: proc(state: ^App_State, index: int) {
-	state.theme = clamp(index, 0, len(THEMES) - 1)
+	state.cfg.theme = clamp(index, 0, len(THEMES) - 1)
 	state.theme_dirty = true
 }
 
@@ -40,7 +40,7 @@ settings_apply_theme :: proc(state: ^App_State, index: int) {
 settings_flush :: proc(state: ^App_State, term: ^tui.Terminal) {
 	if state.theme_dirty {
 		state.theme_dirty = false
-		theme_apply(&THEMES[state.theme])
+		theme_apply(&THEMES[state.cfg.theme])
 		style_generation += 1
 		restyle_views(state)
 		state.term_dirty = true
@@ -62,11 +62,6 @@ restyle_views :: proc(state: ^App_State) {
 	}
 }
 
-settings_apply_colors :: proc(state: ^App_State, mode: Color_Mode) {
-	state.colors = mode
-	state.term_dirty = true
-}
-
 settings_apply_status_view :: proc(state: ^App_State, tree: bool) {
 	v := &state.views[.Status]
 	v.tree = tree
@@ -74,35 +69,18 @@ settings_apply_status_view :: proc(state: ^App_State, tree: bool) {
 }
 
 settings_apply_left_width :: proc(state: ^App_State, percent: int) {
-	state.left_width = clamp(percent, 15, 85)
+	state.cfg.left_width = clamp(percent, 15, 85)
 }
 
-// terminal_settings pushes the theme and colour depth to the terminal. The
-// main loop calls it when state.term_dirty is set.
+// terminal_settings pushes the theme's base colours to the terminal. The main
+// loop calls it when state.term_dirty is set. (Colour depth is auto-detected
+// once at init and never changes.)
 terminal_settings :: proc(term: ^tui.Terminal, state: ^App_State) {
-	depth: tui.Color_Depth
-	switch state.colors {
-	case .Auto: depth = tui.color_depth_detect()
-	case .True_Color: depth = .True_Color
-	case .Ansi256: depth = .Ansi256
-	case .Ansi16: depth = .Ansi16
-	}
-	tui.terminal_set_color_depth(term, depth)
-	tui.terminal_set_base(term, theme_base(&THEMES[state.theme]))
+	tui.terminal_set_base(term, theme_base(&THEMES[state.cfg.theme]))
 	state.term_dirty = false
 }
 
 // ── Names used by the palette and the config file ────────────────────────────
-
-color_mode_name :: proc(m: Color_Mode) -> string {
-	switch m {
-	case .Auto: return "auto"
-	case .True_Color: return "truecolor"
-	case .Ansi256: return "256"
-	case .Ansi16: return "16"
-	}
-	return "auto"
-}
 
 pull_strategy_name :: proc(s: git.Pull_Strategy) -> string {
 	switch s {
@@ -137,22 +115,20 @@ shortcut_is_protected :: proc(a: Action) -> bool {
 // shortcut works at once (the status-bar hints and the `?` popup follow).
 keymap_reload :: proc(state: ^App_State) {
 	keymap_destroy(&state.keymap)
-	state.keymap = keymap_build(state.key_override, state.key_has)
+	state.keymap = keymap_build(state.cfg.keys)
 	for w in state.keymap.warnings { log.warnf("config: %s", w) }
 }
 
 @(private = "file")
 override_set :: proc(state: ^App_State, a: Action, spec: string) {
-	delete(state.key_override[a])
-	state.key_override[a] = strings.clone(spec)
-	state.key_has[a] = true
+	delete(state.cfg.keys[a])
+	state.cfg.keys[a] = strings.clone(spec)
 }
 
 @(private = "file")
 override_clear :: proc(state: ^App_State, a: Action) {
-	delete(state.key_override[a])
-	state.key_override[a] = ""
-	state.key_has[a] = false
+	delete(state.cfg.keys[a])
+	state.cfg.keys[a] = ""
 }
 
 @(private = "file")

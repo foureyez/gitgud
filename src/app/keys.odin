@@ -108,9 +108,9 @@ Keymap :: struct {
 }
 
 // keymap_build merges the defaults with the user's overrides. `override[a]`
-// is the raw value of `key.<name>` when `has[a]` is set; "none" unbinds. A key
+// is the raw value of `key.<name>` ("" = no override); "none" unbinds. A key
 // claimed by an override is skipped when a default would also use it.
-keymap_build :: proc(override: [Action]string, has: [Action]bool) -> (km: Keymap) {
+keymap_build :: proc(override: [Action]string) -> (km: Keymap) {
 	taken := make([dynamic]tui.Key_Event, context.temp_allocator)
 	owner := make([dynamic]Action, context.temp_allocator)
 
@@ -130,7 +130,7 @@ keymap_build :: proc(override: [Action]string, has: [Action]bool) -> (km: Keymap
 	for pass in 0 ..< 2 {
 		for a in Action {
 			info := KEY_INFO[a]
-			if info.name == "" || has[a] != (pass == 0) { continue }
+			if info.name == "" || (override[a] != "") != (pass == 0) { continue }
 			spec := override[a] if pass == 0 else info.keys
 			keys, ok := keys_parse_list(spec, context.temp_allocator)
 			if pass == 0 && !ok {

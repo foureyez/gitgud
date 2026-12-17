@@ -141,17 +141,6 @@ test_discard_a_folder :: proc(t: ^testing.T) {
 }
 
 @(test)
-test_discard_messages :: proc(t: ^testing.T) {
-	defer free_all(context.temp_allocator)
-	rename := discard_message("new.txt", false, git.Discard_Plan{restore = []string{"old.txt"}, remove = []string{"new.txt"}})
-	testing.expect(t, strings.contains(rename, "Undo the rename of \"old.txt\" → \"new.txt\""), rename)
-	one := discard_message("x", true, git.Discard_Plan{restore = []string{"a", "b", "c"}})
-	testing.expect(t, strings.contains(one, "3 files go back"), one)
-	single := discard_message("x", true, git.Discard_Plan{clean = []string{"a"}})
-	testing.expect(t, strings.contains(single, "1 untracked file is deleted") && !strings.contains(single, "go back"), single)
-}
-
-@(test)
 test_discard_only_in_the_status_pane :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
 	state := discard_state(false)

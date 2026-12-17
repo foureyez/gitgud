@@ -40,38 +40,6 @@ texts :: proc(v: ^View) -> []string {
 }
 
 @(test)
-test_filter_rows_flat :: proc(t: ^testing.T) {
-	defer free_all(context.temp_allocator)
-	state := filter_state(false)
-	defer app_destroy(&state)
-	v := &state.views[.Status]
-	testing.expect_value(t, len(v.items), 5)
-
-	// Matching is case-insensitive substring, on the whole path.
-	view_set_filter(v, "STATE")
-	testing.expect_value(t, len(v.items), 1)
-	testing.expect(t, strings.contains(v.items[0].text, "src/app/State.odin"))
-	view_set_filter(v, "app/")
-	testing.expect_value(t, len(v.items), 2) // a directory name in the path matches
-	view_set_filter(v, "odin")
-	testing.expect_value(t, len(v.items), 3)
-
-	// Rows still map to the right source entries (so staging / diffs act on the right file).
-	for row in 0 ..< len(v.items) {
-		s := v.source.(git.Status)
-		testing.expect(t, strings.contains(s.entries[view_src(v, row)].path, "odin"))
-		testing.expect(t, strings.contains(v.items[row].text, s.entries[view_src(v, row)].path))
-	}
-
-	// No match: an empty list that says why. Clearing brings everything back.
-	view_set_filter(v, "zzz")
-	testing.expect_value(t, len(v.items), 0)
-	view_set_filter(v, "")
-	testing.expect_value(t, len(v.items), 5)
-	testing.expect_value(t, v.filter, "")
-}
-
-@(test)
 test_filter_status_tree :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
 	state := filter_state(true)

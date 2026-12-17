@@ -40,8 +40,8 @@ config_is_commented_setting :: proc(line: string, name: string) -> bool {
 // config_text_edit applies edits to the text of a config file and returns the
 // new text (always ending in a newline). A setting that already has a line is
 // rewritten in place (extra duplicate lines are dropped, since the last one
-// would win); a new one is added right after its commented default
-// (`# key.commit = c`) when there is one, otherwise at the end.
+// would win); a new one is added right after a matching `# name = ...` comment
+// when there is one (files written by older versions carry them), otherwise at the end.
 config_text_edit :: proc(text: string, edits: []Config_Edit, allocator := context.allocator) -> string {
 	lines := make([dynamic]string, context.temp_allocator)
 	for l in strings.split(text, "\n", context.temp_allocator) { append(&lines, l) }
@@ -72,7 +72,7 @@ config_text_edit :: proc(text: string, edits: []Config_Edit, allocator := contex
 }
 
 // config_edit_file applies edits to the config file at `path`: it is created
-// from the default config when missing, and written through a temporary file
+// from the header when missing, and written through a temporary file
 // so a crash cannot leave it half written. Returns "" or an error message.
 config_edit_file :: proc(path: string, edits: []Config_Edit) -> (err: string) {
 	text := default_config_text()

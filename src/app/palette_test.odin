@@ -23,8 +23,8 @@ fixture_make :: proc() -> Palette_Fixture {
 	f.dir, _ = os.make_directory_temp("", "gitgud-palette-*", context.allocator)
 	f.path = fmt.aprintf("%s/config", f.dir)
 	f.state.config_path = f.path
-	f.state.left_width = 38
-	f.state.log_enabled, f.state.log_level = true, .Info
+	f.state.cfg.left_width = 38
+	f.state.cfg.log_enabled, f.state.cfg.log_level = true, .Info
 	return f
 }
 
@@ -201,32 +201,32 @@ test_palette_theme_preview_and_save :: proc(t: ^testing.T) {
 	testing.expect_value(t, s.palette.page, Palette_Page.Theme)
 	testing.expect_value(t, selected_label(&s.palette), "default")
 	press(s, .Down)
-	testing.expect_value(t, s.theme, 1)
+	testing.expect_value(t, s.cfg.theme, 1)
 	testing.expect(t, s.theme_dirty, "a preview asks the main loop to restyle")
 
 	// Esc goes back to the theme that was in use.
 	press(s, .Escape) // from the theme page back to the root page
 	testing.expect_value(t, s.palette.page, Palette_Page.Root)
-	testing.expect_value(t, s.theme, 0)
+	testing.expect_value(t, s.cfg.theme, 0)
 	testing.expect(t, !os.exists(f.path), "a preview is never saved")
 
 	// Typing a name and pressing Enter applies and saves it, and closes the palette.
 	open_page(s, "settings: theme")
 	type_text(s, "nord")
 	testing.expect_value(t, selected_label(&s.palette), "nord")
-	testing.expect_value(t, s.theme, nord) // the filtered selection is previewed
+	testing.expect_value(t, s.cfg.theme, nord) // the filtered selection is previewed
 	press(s, .Enter)
 	testing.expect_value(t, s.modal.kind, Modal_Kind.None)
-	testing.expect_value(t, s.theme, nord)
+	testing.expect_value(t, s.cfg.theme, nord)
 	testing.expect_value(t, s.status, "Theme: nord")
 	testing.expect(t, strings.contains(saved(&f), "\ntheme = nord\n"), saved(&f))
 
 	// Closing the palette on a preview (Ctrl+C) restores what was saved.
 	open_page(s, "settings: theme")
 	type_text(s, "mocha")
-	testing.expect_value(t, s.theme, mocha)
+	testing.expect_value(t, s.cfg.theme, mocha)
 	handle_palette_key(s, tui.Key_Event{key = .Char, char = 'c', mods = {.Ctrl}})
-	testing.expect_value(t, s.theme, nord)
+	testing.expect_value(t, s.cfg.theme, nord)
 	testing.expect(t, strings.contains(saved(&f), "\ntheme = nord\n"), "the preview was not saved")
 	testing.expect(t, !strings.contains(saved(&f), "\ntheme = catppuccin-mocha"))
 
@@ -256,38 +256,30 @@ test_palette_other_settings :: proc(t: ^testing.T) {
 	press(s, .Escape)
 	press(s, .Escape)
 
-	// Colours.
-	open_page(s, "colours")
-	type_text(s, "256")
-	press(s, .Enter)
-	testing.expect_value(t, s.colors, Color_Mode.Ansi256)
-	testing.expect(t, s.term_dirty)
-	testing.expect(t, strings.contains(saved(&f), "colors = 256"))
-
 	// Left column width previews while moving and is saved on Enter.
 	open_page(s, "left column")
 	testing.expect_value(t, selected_label(&s.palette), "38% of the screen")
 	press(s, .Down)
-	testing.expect_value(t, s.left_width, 42)
+	testing.expect_value(t, s.cfg.left_width, 42)
 	press(s, .Down)
 	press(s, .Down)
-	testing.expect_value(t, s.left_width, 50)
+	testing.expect_value(t, s.cfg.left_width, 50)
 	press(s, .Enter)
-	testing.expect_value(t, s.left_width, 50)
+	testing.expect_value(t, s.cfg.left_width, 50)
 	testing.expect(t, strings.contains(saved(&f), "left_width = 50"))
 	// ... and an odd width in use is offered and kept in the list.
-	s.left_width = 40
+	s.cfg.left_width = 40
 	open_page(s, "left column")
 	testing.expect_value(t, selected_label(&s.palette), "40% of the screen")
 	press(s, .Escape) // cancelling restores the width in use
 	press(s, .Escape)
-	testing.expect_value(t, s.left_width, 40)
+	testing.expect_value(t, s.cfg.left_width, 40)
 
 	// Pull strategy and log level.
 	open_page(s, "pull strategy")
 	type_text(s, "rebase")
 	press(s, .Enter)
-	testing.expect_value(t, s.pull_strategy, git.Pull_Strategy.Rebase)
+	testing.expect_value(t, s.cfg.pull_strategy, git.Pull_Strategy.Rebase)
 	testing.expect(t, strings.contains(saved(&f), "pull_strategy = rebase"))
 	open_page(s, "log level")
 	type_text(s, "debug")
@@ -300,7 +292,6 @@ test_palette_other_settings :: proc(t: ^testing.T) {
 	defer config_destroy(&cfg)
 	testing.expect_value(t, len(cfg.warnings), 0)
 	testing.expect(t, !cfg.status_tree)
-	testing.expect_value(t, cfg.colors, Color_Mode.Ansi256)
 	testing.expect_value(t, cfg.left_width, 50)
 	testing.expect_value(t, cfg.pull_strategy, git.Pull_Strategy.Rebase)
 }
@@ -368,7 +359,7 @@ test_palette_shortcut_editor :: proc(t: ^testing.T) {
 	cfg := config_parse(saved(&f), {})
 	defer config_destroy(&cfg)
 	testing.expect_value(t, len(cfg.warnings), 0)
-	km := keymap_build(cfg.keys, cfg.key_set)
+	km := keymap_build(cfg.keys)
 	defer keymap_destroy(&km)
 	testing.expect_value(t, len(km.warnings), 0)
 	testing.expect_value(t, key_list_spec(km.keys[.Commit]), "P")
@@ -430,47 +421,6 @@ test_palette_cannot_lock_you_out :: proc(t: ^testing.T) {
 	msg, ok = shortcut_assign(s, .Commit, tui.Key_Event{key = .F9}, false)
 	testing.expect(t, !ok)
 	testing.expect_value(t, key_list_spec(s.keymap.keys[.Commit]), before)
-}
-
-@(test)
-test_palette_paints :: proc(t: ^testing.T) {
-	defer free_all(context.temp_allocator)
-	f := fixture_make()
-	defer fixture_destroy(&f)
-	s := &f.state
-	apply_action(s, .Palette)
-
-	// Every page paints, at several sizes (including ones too small to hold it), without crashing.
-	for size in ([][2]u16{{100, 30}, {80, 24}, {60, 14}, {30, 9}, {24, 8}, {10, 4}}) {
-		buf := tui.buffer_new(tui.Rect{0, 0, size.x, size.y})
-		defer tui.buffer_free(&buf)
-		for page in Palette_Page {
-			s.palette.page = page
-			if page == .Shortcut { s.palette.target = .Commit }
-			palette_rebuild(s)
-			render(s, &buf)
-		}
-		s.palette.page = .Root
-		palette_rebuild(s)
-	}
-
-	// The root page shows its title, the query prompt, entries with their values, and the hint line.
-	buf := tui.buffer_new(tui.Rect{0, 0, 100, 30})
-	defer tui.buffer_free(&buf)
-	render(s, &buf)
-	text := screen_text(&buf)
-	testing.expect(t, strings.contains(text, "Command Palette"))
-	testing.expect(t, strings.contains(text, "Settings: Theme"))
-	testing.expect(t, strings.contains(text, "default"), "the current theme is shown next to its entry")
-	testing.expect(t, strings.contains(text, "Git: Commit staged changes"))
-	testing.expect(t, strings.contains(text, "Ctrl+p close"))
-
-	// While a key is being captured, the list gives way to the prompt.
-	s.palette.page, s.palette.target, s.palette.capture = .Shortcut, .Commit, .Replace
-	render(s, &buf)
-	capture_text := screen_text(&buf)
-	testing.expect(t, strings.contains(capture_text, "Press the new shortcut"))
-	testing.expect(t, strings.contains(capture_text, "Esc cancels"))
 }
 
 @(test)

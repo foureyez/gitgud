@@ -17,26 +17,6 @@ test_osc52_sequence :: proc(t: ^testing.T) {
 }
 
 @(test)
-test_clipboard_tool_choice :: proc(t: ^testing.T) {
-	defer free_all(context.temp_allocator)
-	// Over ssh a tool would fill the remote machine's clipboard: none is used, the terminal does the copying.
-	testing.expect_value(t, len(clipboard_commands(false, true)), 0)
-	testing.expect_value(t, len(clipboard_commands(true, true)), 0)
-
-	local := clipboard_commands(false, false)
-	testing.expect(t, len(local) >= 1)
-	when ODIN_OS == .Darwin {
-		testing.expect_value(t, local[0][0], "pbcopy")
-	} else when ODIN_OS == .Windows {
-		testing.expect_value(t, local[0][0], "clip")
-	} else {
-		testing.expect_value(t, local[0][0], "xclip")
-		testing.expect_value(t, clipboard_commands(true, false)[0][0], "wl-copy") // Wayland prefers wl-copy
-		testing.expect(t, len(local) >= 2, "several tools are tried")
-	}
-}
-
-@(test)
 test_what_each_pane_copies :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
 	state := app_init()

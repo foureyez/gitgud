@@ -61,7 +61,7 @@ test_watch_poll_reloads_on_outside_changes :: proc(t: ^testing.T) {
 	touch(fmt.tprintf("%s/index", dir))
 	state := app_init()
 	defer app_destroy(&state)
-	state.repo, state.auto_refresh = .Ready, true
+	state.repo, state.cfg.auto_refresh = .Ready, true
 	state.git_dir = fmt.aprintf("%s", dir)
 	state.watch = watch_stamp(dir)
 
@@ -79,9 +79,9 @@ test_watch_poll_reloads_on_outside_changes :: proc(t: ^testing.T) {
 
 	// Switched off, not ready, or no git directory: never.
 	bump(fmt.tprintf("%s/index", dir), 11)
-	state.auto_refresh = false
+	state.cfg.auto_refresh = false
 	testing.expect(t, !watch_poll(&state))
-	state.auto_refresh, state.repo = true, .Failed
+	state.cfg.auto_refresh, state.repo = true, .Failed
 	testing.expect(t, !watch_poll(&state))
 	state.repo = .Ready
 	delete(state.git_dir)
@@ -101,7 +101,7 @@ test_focus_gained_resyncs :: proc(t: ^testing.T) {
 	touch(fmt.tprintf("%s/index", dir))
 	state := app_init()
 	defer app_destroy(&state)
-	state.repo, state.auto_refresh = .Ready, true
+	state.repo, state.cfg.auto_refresh = .Ready, true
 	state.git_dir = fmt.aprintf("%s", dir)
 
 	// Focus in re-reads the stamp (so the poll does not reload a second time for the same change) ...
@@ -113,7 +113,7 @@ test_focus_gained_resyncs :: proc(t: ^testing.T) {
 	bump(fmt.tprintf("%s/index", dir), 8)
 	handle_event(&state, tui.Focus_Event{focused = false})
 	testing.expect(t, state.watch != watch_stamp(dir))
-	state.auto_refresh = false
+	state.cfg.auto_refresh = false
 	handle_event(&state, tui.Focus_Event{focused = true})
 	testing.expect(t, state.watch != watch_stamp(dir))
 }

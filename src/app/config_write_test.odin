@@ -29,13 +29,13 @@ test_config_edit_new_and_duplicate_settings :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
 
 	// A setting that is not in the file yet goes to the end ...
-	out := config_text_edit("theme = default\n", {{name = "colors", value = "256"}}, context.temp_allocator)
-	testing.expect_value(t, out, "theme = default\ncolors = 256\n")
+	out := config_text_edit("theme = default\n", {{name = "status_view", value = "flat"}}, context.temp_allocator)
+	testing.expect_value(t, out, "theme = default\nstatus_view = flat\n")
 	// ... also when the file lacks a final newline, or is empty.
-	out = config_text_edit("theme = default", {{name = "colors", value = "16"}}, context.temp_allocator)
-	testing.expect_value(t, out, "theme = default\ncolors = 16\n")
-	out = config_text_edit("", {{name = "colors", value = "16"}}, context.temp_allocator)
-	testing.expect_value(t, out, "colors = 16\n")
+	out = config_text_edit("theme = default", {{name = "status_view", value = "flat"}}, context.temp_allocator)
+	testing.expect_value(t, out, "theme = default\nstatus_view = flat\n")
+	out = config_text_edit("", {{name = "status_view", value = "flat"}}, context.temp_allocator)
+	testing.expect_value(t, out, "status_view = flat\n")
 
 	// ... but a setting with a commented default (as in the generated file) is added right below it.
 	text := "# Shortcuts\n# key.commit = c\n# key.push = P\n# key.pull = p\n"
@@ -63,13 +63,13 @@ test_config_edit_remove :: proc(t: ^testing.T) {
 @(test)
 test_config_edit_round_trips_through_the_parser :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
-	// Edit the real generated default config and read it back with the real parser.
-	text := default_config_text()
+	// Edit a realistic config file and read it back with the real parser.
+	text := "# my tweaks\n# key.commit = c\n# key.pull = p\n"
 	out := config_text_edit(
 		text,
 		{
 			{name = "theme", value = "gruvbox-dark"},
-			{name = "colors", value = "256"},
+			{name = "auto_refresh", value = "false"},
 			{name = "status_view", value = "flat"},
 			{name = "left_width", value = "45"},
 			{name = "pull_strategy", value = "rebase"},
@@ -82,14 +82,13 @@ test_config_edit_round_trips_through_the_parser :: proc(t: ^testing.T) {
 	defer config_destroy(&cfg)
 	testing.expect_value(t, len(cfg.warnings), 0)
 	testing.expect_value(t, THEMES[cfg.theme].name, "gruvbox-dark")
-	testing.expect_value(t, cfg.colors, Color_Mode.Ansi256)
+	testing.expect(t, !cfg.auto_refresh)
 	testing.expect(t, !cfg.status_tree)
 	testing.expect_value(t, cfg.left_width, 45)
 	testing.expect_value(t, cfg.pull_strategy, git.Pull_Strategy.Rebase)
 	testing.expect_value(t, cfg.keys[.Commit], "ctrl+k")
 	testing.expect_value(t, cfg.keys[.Pull], "none")
-	testing.expect(t, strings.contains(out, "\n# key.commit = c\nkey.commit = ctrl+k\n"), "added under its commented default")
-	testing.expect(t, strings.contains(out, "# Colour theme"), "the generated comments survive")
+	testing.expect(t, strings.contains(out, "# key.commit = c\nkey.commit = ctrl+k\n"), "added under the commented hint")
 	// Editing again changes the same lines instead of adding more.
 	again := config_text_edit(out, {{name = "theme", value = "nord"}, {name = "key.commit", value = "ctrl+j"}}, context.temp_allocator)
 	testing.expect_value(t, strings.count(again, "\ntheme = "), 1)
@@ -113,7 +112,7 @@ test_config_edit_file :: proc(t: ^testing.T) {
 	testing.expect(t, rerr == nil)
 	text := string(data)
 	testing.expect(t, strings.contains(text, "\ntheme = dracula\n"))
-	testing.expect(t, strings.contains(text, "# Keyboard shortcuts"), "created from the default config")
+	testing.expect(t, strings.has_prefix(text, "#"), "created from the header")
 
 	// Hand edits and comments in an existing file are kept; no temp file is left behind.
 	_ = os.write_entire_file_from_string(path, "# mine\nleft_width = 30\n")
@@ -127,11 +126,15 @@ test_config_edit_file :: proc(t: ^testing.T) {
 }
 
 @(test)
-test_default_config_is_embedded_with_unix_line_endings :: proc(t: ^testing.T) {
+test_parse_bool :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
-	text := default_config_text()
-	testing.expect(t, strings.has_prefix(text, "# gitgud configuration"), "the embedded head file is the start of the config")
-	testing.expect(t, strings.contains(text, "\nauto_refresh = true\n"))
-	testing.expect(t, strings.contains(text, "# Keyboard shortcuts: key.<action>"), "the embedded keys file follows")
-	testing.expect(t, !strings.contains(text, "\r"), "a CRLF checkout must not leak into the written file")
+	check :: proc(t: ^testing.T, text: string, want_ok, want: bool) {
+		b: bool
+		ok: bool
+		b, ok = parse_bool(text)
+		testing.expect(t, ok == want_ok && (!want_ok || b == want), text)
+	}
+	for text in ([]string{"true", "on", "yes", "1", "TRUE", "Yes"}) { check(t, text, true, true) }
+	for text in ([]string{"false", "off", "no", "0", "OFF"}) { check(t, text, true, false) }
+	for text in ([]string{"", "2", "maybe"}) { check(t, text, false, false) }
 }

@@ -39,7 +39,7 @@ watch_stamp :: proc(git_dir: string) -> (stamp: Watch_Stamp) {
 // watch_poll looks for changes made outside the app and reloads when it finds
 // some. It reports whether anything happened, so the main loop knows to repaint.
 watch_poll :: proc(state: ^App_State) -> bool {
-	if !state.auto_refresh || state.repo != .Ready || state.git_dir == "" { return false }
+	if !state.cfg.auto_refresh || state.repo != .Ready || state.git_dir == "" { return false }
 	now := watch_stamp(state.git_dir)
 	if now == state.watch { return false }
 	if state.mutating != .None { return false } // our own change is under way; its result re-baselines
@@ -50,7 +50,7 @@ watch_poll :: proc(state: ^App_State) -> bool {
 
 // focus_gained reloads everything when the window comes back to the front.
 focus_gained :: proc(state: ^App_State) {
-	if !state.auto_refresh || state.repo != .Ready { return }
+	if !state.cfg.auto_refresh || state.repo != .Ready { return }
 	state.watch = watch_stamp(state.git_dir)
 	reload_all(state)
 }

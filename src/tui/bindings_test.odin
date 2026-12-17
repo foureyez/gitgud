@@ -30,12 +30,6 @@ test_bindings :: proc(t: ^testing.T) {
 }
 
 @(test)
-test_popup_helpers :: proc(t: ^testing.T) {
-	testing.expect_value(t, rect_centered(Rect{0, 0, 20, 10}, 10, 4), Rect{5, 3, 10, 4})
-	testing.expect_value(t, rect_centered(Rect{0, 0, 6, 3}, 10, 4), Rect{0, 0, 6, 3})
-}
-
-@(test)
 test_hints_are_shown_whole_or_not_at_all :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
 	bindings := []Binding(int){

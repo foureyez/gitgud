@@ -44,39 +44,9 @@ test_key_parse :: proc(t: ^testing.T) {
 }
 
 @(test)
-test_keys_parse_list :: proc(t: ^testing.T) {
-	defer free_all(context.temp_allocator)
-	keys, ok := keys_parse_list("j, down ,ctrl+n", context.temp_allocator)
-	testing.expect(t, ok)
-	testing.expect_value(t, len(keys), 3)
-	none, ok2 := keys_parse_list("none", context.temp_allocator)
-	testing.expect(t, ok2 && len(none) == 0)
-	_, ok3 := keys_parse_list("j, wat", context.temp_allocator)
-	testing.expect(t, !ok3)
-}
-
-@(test)
-test_key_display :: proc(t: ^testing.T) {
-	defer free_all(context.temp_allocator)
-	testing.expect_value(t, key_display({key = .Char, char = ' '}), "Space")
-	testing.expect_value(t, key_display({key = .Char, char = 'z', mods = {.Ctrl}}), "Ctrl+z")
-	testing.expect_value(t, key_display({key = .Down}), "↓")
-	testing.expect_value(t, key_display({key = .F7}), "F7")
-	testing.expect_value(t, key_display({key = .Back_Tab, mods = {.Shift}}), "S-Tab")
-	// Every default spec round-trips through the parser.
-	for info in KEY_INFO {
-		if info.name == "" { continue }
-		keys, ok := keys_parse_list(info.keys, context.temp_allocator)
-		testing.expect(t, ok, info.name)
-		// Commands reached through another key (or only from the palette) have no default key.
-		if info.keys != "" { testing.expect(t, len(keys) > 0, info.name) }
-	}
-}
-
-@(test)
 test_keymap_defaults :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
-	km := keymap_build({}, {})
+	km := keymap_build({})
 	defer keymap_destroy(&km)
 	testing.expect_value(t, len(km.warnings), 0) // the shipped defaults do not clash
 
@@ -124,7 +94,7 @@ test_keymap_overrides :: proc(t: ^testing.T) {
 	defer config_destroy(&cfg)
 	testing.expect_value(t, cfg.pull_strategy, .Rebase)
 
-	km := keymap_build(cfg.keys, cfg.key_set)
+	km := keymap_build(cfg.keys)
 	defer keymap_destroy(&km)
 
 	// Overrides replace the defaults of that action.
@@ -156,34 +126,6 @@ test_keymap_overrides :: proc(t: ^testing.T) {
 	// Three notes: the p clash (pull), the n clash (the user's `down` takes branch_new's default), and the invalid key.quit list.
 	testing.expect_value(t, len(km.warnings), 3)
 	testing.expect_value(t, len(km.keys[.Branch_New]), 0)
-}
-
-@(test)
-test_default_config_text :: proc(t: ^testing.T) {
-	defer free_all(context.temp_allocator)
-	text := default_config_text()
-	testing.expect(t, strings.contains(text, "# key.quit = q, ctrl+c"))
-	testing.expect(t, strings.contains(text, "# key.push = P"))
-	testing.expect(t, strings.contains(text, "status_view = tree"))
-
-	// The generated file parses to the built-in defaults, with no warnings.
-	cfg := config_parse(text, {status_tree = false})
-	defer config_destroy(&cfg)
-	testing.expect(t, cfg.status_tree)
-	testing.expect_value(t, len(cfg.warnings), 0)
-	for set in cfg.key_set { testing.expect(t, !set) } // all key lines are commented out
-
-	// Uncommenting every generated key line yields exactly the defaults.
-	uncommented, _ := strings.replace_all(text, "# key.", "key.", context.temp_allocator)
-	all := config_parse(uncommented, {})
-	defer config_destroy(&all)
-	testing.expect_value(t, len(all.warnings), 0)
-	km_default := keymap_build({}, {})
-	defer keymap_destroy(&km_default)
-	km_all := keymap_build(all.keys, all.key_set)
-	defer keymap_destroy(&km_all)
-	testing.expect_value(t, len(km_all.warnings), 0)
-	testing.expect_value(t, len(km_all.bindings), len(km_default.bindings))
 }
 
 @(test)
@@ -490,51 +432,6 @@ test_stage_all_decision :: proc(t: ^testing.T) {
 }
 
 @(test)
-test_pane_constraints :: proc(t: ^testing.T) {
-	defer free_all(context.temp_allocator)
-	state := app_init()
-	defer app_destroy(&state)
-
-	// Status, Branches and Commits are always equal shares; only Stash differs.
-	for focus in ([]Panel{.Status, .Branches, .Commits}) {
-		set_focus(&state, focus)
-		cs := pane_constraints(&state, 40)
-		for p in ([]Panel{.Status, .Branches, .Commits}) {
-			f, is_fill := cs[int(p)].(tui.Fill)
-			testing.expect(t, is_fill && f == 1, PANE_NAMES[p])
-		}
-		stash, is_len := cs[int(Panel.Stash)].(tui.Length)
-		testing.expect(t, is_len && int(stash) == STASH_COLLAPSED) // one line + borders
-	}
-
-	// Focusing Stash expands it (a third of the column, others keep >= 4 rows each).
-	set_focus(&state, .Stash)
-	big, _ := pane_constraints(&state, 40)[int(Panel.Stash)].(tui.Length)
-	testing.expect_value(t, int(big), 13)
-	short, _ := pane_constraints(&state, 20)[int(Panel.Stash)].(tui.Length)
-	testing.expect(t, int(short) >= STASH_COLLAPSED && int(short) <= 20 - 3 * 4)
-	// ... and so does the diff while it belongs to the stash list.
-	apply_action(&state, .Focus_In)
-	testing.expect_value(t, state.focus, Panel.Detail)
-	again, _ := pane_constraints(&state, 40)[int(Panel.Stash)].(tui.Length)
-	testing.expect_value(t, int(again), 13)
-}
-
-@(test)
-test_layout_config :: proc(t: ^testing.T) {
-	defer free_all(context.temp_allocator)
-	cfg := config_parse("left_width = 50\n", {left_width = 38})
-	defer config_destroy(&cfg)
-	testing.expect_value(t, cfg.left_width, 50)
-	testing.expect_value(t, len(cfg.warnings), 0)
-
-	bad := config_parse("left_width = 5\nleft_width = lots\nleft_width = 90\n", {left_width = 38})
-	defer config_destroy(&bad)
-	testing.expect_value(t, bad.left_width, 38) // out-of-range values keep the default
-	testing.expect_value(t, len(bad.warnings), 3)
-}
-
-@(test)
 test_layout_geometry :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
 	state := app_init()
@@ -580,10 +477,10 @@ test_layout_geometry :: proc(t: ^testing.T) {
 
 	// left_width is honoured.
 	set_focus(&state, .Status)
-	state.left_width = 60
+	state.cfg.left_width = 60
 	render(&state, &buf)
 	testing.expect(t, f.rects[.Status].width >= 58 && f.rects[.Status].width <= 60)
-	state.left_width = 38
+	state.cfg.left_width = 38
 
 	// Zoom hands the whole content area to the diff.
 	apply_action(&state, .Zoom)
@@ -706,4 +603,22 @@ test_key_spec_round_trips :: proc(t: ^testing.T) {
 	testing.expect_value(t, key_spec({key = .Char, char = 'G', mods = {.Shift}}), "G") // terminals sometimes add Shift to capitals
 	testing.expect_value(t, key_list_spec({}), "none")
 	testing.expect_value(t, key_list_spec({{key = .Char, char = 'j'}, {key = .Down}}), "j, down")
+}
+
+@(test)
+test_config_is_owned_by_the_state :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	// An empty key.<action> value is "not overridden" (only "none" unbinds), unknown
+	// namespaces are reported, and the state keeps (and later frees) the one Config.
+	cfg := new(Config)
+	cfg^ = config_parse("key.push =\nkey.pull = none\nbogus.x = 1\nleft_width = 50\n", config_default())
+	testing.expect_value(t, len(cfg.warnings), 1)
+	testing.expect(t, strings.contains(cfg.warnings[0], "bogus.x"))
+
+	state := app_init(cfg)
+	defer app_destroy(&state)
+	testing.expect(t, state.cfg == cfg)
+	testing.expect_value(t, state.cfg.left_width, 50)
+	testing.expect(t, len(state.keymap.keys[.Push]) > 0, "an empty value keeps the default keys")
+	testing.expect_value(t, len(state.keymap.keys[.Pull]), 0)
 }

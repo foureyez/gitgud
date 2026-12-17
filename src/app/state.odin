@@ -186,16 +186,11 @@ App_State :: struct {
 	help_scroll:   int, // first visible row of the help popup
 	modal:         Modal,
 	keymap:        Keymap,
-	pull_strategy: git.Pull_Strategy,
-	// Settings that can change while the app runs (the command palette edits them).
-	theme:         int, // index into THEMES
-	colors:        Color_Mode,
-	log_level:     log.Level, // shown in the palette; changing it applies on the next start
-	log_enabled:   bool,
-	theme_dirty:   bool, // `theme` changed: the global styles and built rows are updated by settings_flush
+	// Settings that can change while the app runs (the command palette edits and
+	// saves them); owned, freed by config_destroy.
+	cfg:           ^Config,
+	theme_dirty:   bool, // cfg.theme changed: the global styles and built rows are updated by settings_flush
 	term_dirty:    bool, // the terminal's colours must be updated (settings_flush)
-	key_override:  [Action]string, // key.<action> values from the config file (owned)
-	key_has:       [Action]bool,
 	palette:       Palette,
 	config_path:   string, // "" = the user's config file; tests point it at a temporary one
 	cwd:           string, // owned; the folder gitgud was started in
@@ -205,7 +200,6 @@ App_State :: struct {
 	pending_osc52: string, // owned; escape sequence to send to the terminal between frames (clipboard)
 	git_dir:       string, // owned; the repository's .git directory (watched for changes made elsewhere)
 	watch:         Watch_Stamp, // modification times of the files in git_dir at the last look
-	auto_refresh:  bool, // reload when the terminal regains focus or git's files change
 	mutating:      Task_Kind, // the repo-changing job in flight (.None when idle); only one runs at a time
 	want_suspend:  bool, // set by the Suspend action; the loop calls tui.suspend
 
@@ -214,36 +208,26 @@ App_State :: struct {
 	frame:         Frame,
 }
 
-// app_init builds an empty state; nothing is loaded until app_tick runs, so
-// tests and the bench never spawn git.
-app_init :: proc() -> App_State {
-	state := App_State{focus = .Status, detail_from = .Status, left_width = 38}
-	state.keymap = keymap_build({}, {})
+// app_init builds a state around cfg (nil means the built-in defaults; tests and
+// the bench use that). The state owns cfg and frees it in app_destroy. Nothing
+// is loaded until app_tick runs, so tests and the bench never spawn git.
+app_init :: proc(cfg: ^Config = nil) -> App_State {
+	state := App_State{focus = .Status, detail_from = .Status}
+	if cfg == nil {
+		state.cfg = new(Config)
+		state.cfg^ = config_default()
+	} else {
+		state.cfg = cfg
+	}
+	state.views[.Status].tree = state.cfg.status_tree
+	state.keymap = keymap_build(state.cfg.keys)
+	for w in state.keymap.warnings { log.warnf("config: %s", w) }
 	return state
 }
 
-// app_apply_config applies user settings to a freshly created state.
-app_apply_config :: proc(state: ^App_State, cfg: ^Config) {
-	state.views[.Status].tree = cfg.status_tree
-	state.pull_strategy = cfg.pull_strategy
-	state.left_width = cfg.left_width
-	state.theme, state.colors = cfg.theme, cfg.colors
-	state.auto_refresh = cfg.auto_refresh
-	state.log_level, state.log_enabled = cfg.log_level, cfg.log_enabled
-	for a in Action {
-		if !cfg.key_set[a] { continue }
-		state.key_override[a] = strings.clone(cfg.keys[a])
-		state.key_has[a] = true
-	}
-
-	keymap_destroy(&state.keymap)
-	state.keymap = keymap_build(state.key_override, state.key_has)
-	for w in cfg.warnings { log.warnf("config: %s", w) }
-	for w in state.keymap.warnings { log.warnf("config: %s", w) }
-}
-
 app_destroy :: proc(state: ^App_State) {
-	for k in state.key_override { delete(k) }
+	config_destroy(state.cfg)
+	free(state.cfg)
 	delete(state.repo_error)
 	tui.text_edit_destroy(&state.filter_edit)
 	delete(state.pending_osc52)
@@ -1067,7 +1051,7 @@ submit_commit :: proc(state: ^App_State) {
 @(private = "file")
 remote_op :: proc(state: ^App_State, kind: Task_Kind) {
 	if state.repo != .Ready { return }
-	run_job(state, Job{kind = kind, dir = state.repo_dir, strategy = state.pull_strategy})
+	run_job(state, Job{kind = kind, dir = state.repo_dir, strategy = state.cfg.pull_strategy})
 }
 
 // move scrolls the focused pane by `delta` rows (saturating).

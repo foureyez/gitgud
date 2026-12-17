@@ -84,44 +84,9 @@ theme_apply :: proc(t: ^Theme) {
 	S = theme_styles(t)
 }
 
-// theme_normalize makes "Catppuccin_Mocha" and "catppuccin mocha" match
-// "catppuccin-mocha".
-@(private = "file")
-theme_normalize :: proc(name: string) -> string {
-	s := strings.to_lower(strings.trim_space(name), context.temp_allocator)
-	b := transmute([]u8)s
-	for &c in b {
-		if c == '_' || c == ' ' { c = '-' }
-	}
-	return s
-}
-
-@(private = "file")
-THEME_ALIASES := [?][2]string {
-	{"catppuccin", "catppuccin-mocha"},
-	{"gruvbox", "gruvbox-dark"},
-	{"gruvbox-hard", "gruvbox-dark-hard"},
-	{"gruvboxhard", "gruvbox-dark-hard"},
-	{"solarized", "solarized-dark"},
-	{"tokyonight", "tokyo-night"},
-	{"onedark", "one-dark"},
-	{"rosepine", "rose-pine"},
-	{"rosepine-moon", "rose-pine-moon"},
-	{"rosepine-dawn", "rose-pine-dawn"},
-	{"everforest", "everforest-dark"},
-	{"plain", "default"},
-	{"terminal", "default"},
-}
-
-// theme_find looks a theme up by name (case-insensitive, `_` and spaces count
-// as dashes; a few short aliases such as "catppuccin" and "gruvbox" work too).
 theme_find :: proc(name: string) -> (index: int, ok: bool) {
-	want := theme_normalize(name)
-	for alias in THEME_ALIASES {
-		if want == alias[0] { want = alias[1] }
-	}
 	for t, i in THEMES {
-		if t.name == want { return i, true }
+		if t.name == name { return i, true }
 	}
 	return 0, false
 }

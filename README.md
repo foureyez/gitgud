@@ -158,7 +158,7 @@ gitgud --help
 ```
 
 The first time it runs, gitgud creates its [config directory](#where-the-config-file-lives)
-with a default `config` file and a `gitgud.log`. To uninstall, delete the binary and that directory.
+with a `config` file and a `gitgud.log`. To uninstall, delete the binary and that directory.
 
 ## Getting Started
 
@@ -394,9 +394,9 @@ applies them immediately and writes the file for you. Both ways produce the same
 
 The directory is created on first run and contains:
 
-- `config`: the settings file. A commented default is written when it is missing; an existing file is
-  never rewritten, so your edits are safe across upgrades. Delete it to get a fresh default
-  (which also lists every theme and key).
+- `config`: the settings file. It only ever holds the settings you change; everything missing keeps
+  its built-in default, so upgrades never have to rewrite it. On first run it is created with a short
+  header comment — the tables below and the palette (`Ctrl+P`) document every option.
 - `gitgud.log`: the log (never printed on screen). Configuration problems are reported here.
 
 ### File format
@@ -412,15 +412,14 @@ key.commit = ctrl+k
 Unknown settings and invalid values keep the default for that setting and write a warning to `gitgud.log`,
 so a typo never stops gitgud from starting.
 
-When the palette saves a setting it rewrites only that line (or appends it, or inserts it below its commented
-default such as `# key.commit = c`), keeps everything else byte for byte, and replaces the file atomically.
+When the palette saves a setting it rewrites only that line (appending it when it is not there), keeps
+everything else byte for byte, and replaces the file atomically.
 
 ### Settings
 
 | Setting | Values | Default | Meaning |
 |---|---|---|---|
 | `theme` | a theme name, see [Themes](#themes) | `default` | Colour theme. |
-| `colors` | `auto`, `truecolor`, `256`, `16` | `auto` | Colour depth. `auto` detects it from `COLORTERM` / `TERM`. |
 | `status_view` | `tree`, `flat` | `tree` | Status pane as a folder tree (stage a whole folder at once) or one row per file. |
 | `left_width` | `15` – `85` | `38` | Width of the four lists, as a percent of the screen. |
 | `pull_strategy` | `ff-only`, `merge`, `rebase` | `ff-only` | How `p` integrates remote changes. |
@@ -449,8 +448,7 @@ gitgud ships with 22 colour themes:
 | Everforest | `everforest-dark`, `everforest-light` |
 
 Set one with `theme = <name>`; `gitgud --themes` previews all of them with a swatch of their colours.
-Names are case-insensitive and `_` / spaces count as dashes; short names such as `catppuccin`, `gruvbox`,
-`solarized`, `tokyonight`, `onedark`, `rosepine` and `everforest` pick the usual variant (`gruvbox-hard` picks `gruvbox-dark-hard`). An unknown name
+An unknown name
 keeps the default theme and logs the list of valid names to `gitgud.log`.
 
 The named themes use exact RGB colours and paint their own background; `default` keeps your terminal's
@@ -458,17 +456,11 @@ palette (and its transparency, if any).
 
 #### Colour depth
 
-`colors = auto` detects what the terminal can show: `COLORTERM=truecolor` (or `24bit`) means 24-bit colour,
+The colour depth is detected automatically: `COLORTERM=truecolor` (or `24bit`) means 24-bit colour,
 a `TERM` ending in `256color` means 256 colours, anything else means 16. On terminals without true colour
 (macOS Terminal.app, tmux without `COLORTERM`) the RGB values are mapped to the nearest 256- or 16-colour
-value, so every theme still works, just less precisely. If detection guesses wrong (common over ssh or
-inside tmux), force it:
-
-```ini
-colors = truecolor
-```
-
-For tmux, also make sure it passes true colour through (`set -ga terminal-overrides ",*-256color:Tc"`).
+value, so every theme still works, just less precisely. For tmux, make sure it passes true colour through
+(`set -ga terminal-overrides ",*-256color:Tc"`).
 
 The palettes are the published colours of each theme, checked against their official sources; see
 [Inspiration](#inspiration) for where they come from.
@@ -562,7 +554,7 @@ All actions and their defaults:
 |---|---|
 | `XDG_CONFIG_HOME` | Linux / macOS: where the `gitgud/` config directory lives |
 | `APPDATA` | Windows: where the `gitgud\` config directory lives |
-| `COLORTERM`, `TERM` | Used by `colors = auto` to detect the colour depth |
+| `COLORTERM`, `TERM` | Used to detect the colour depth automatically |
 | `ODIN`, `GITGUD_VERSION` | Build time only: Odin executable, version string (see [Build from source](#build-from-source)) |
 
 ### An example config
@@ -587,8 +579,8 @@ key.stage = space, s
 
 | Problem | What to check |
 |---|---|
-| Colours look washed out or wrong | Set `colors = 256` or `16`, or try `theme = default`. Under tmux, enable true-colour passthrough and set `colors = truecolor`. |
-| A theme's background shows as stripes or a different shade | Your terminal has less than true colour: use `colors = truecolor` if it supports it, otherwise accept the 256-colour approximation. |
+| Colours look washed out or wrong | Try `theme = default`; under tmux enable true-colour passthrough (see [Colour depth](#colour-depth)). |
+| A theme's background shows as stripes or a different shade | Your terminal has less than true colour, so the colours are approximated; `theme = default` uses exact palette slots instead. |
 | "Not saved: ..." after changing something in the palette | The config file or its directory is not writable (the message says why). The change works until you quit; fix the permissions or edit the file elsewhere. |
 | The lists do not refresh when I come back to the window | Your terminal does not report focus changes (macOS Terminal.app does not; tmux needs `set -g focus-events on`). Changes made with git in another terminal are still noticed within a second; for edits in an editor press `r`. |
 | `y` copies nothing in my terminal | gitgud uses a clipboard tool when there is one and OSC 52 otherwise (always over ssh). Terminals that ignore OSC 52 (Terminal.app, the VS Code terminal by default) need a tool such as `pbcopy` / `xclip` on the same machine. In tmux set `set -g set-clipboard on`. |

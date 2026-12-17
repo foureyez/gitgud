@@ -20,7 +20,6 @@ import "../tui"
 Palette_Page :: enum {
 	Root,
 	Theme,
-	Colors,
 	Status_View,
 	Left_Width,
 	Pull_Strategy,
@@ -133,7 +132,7 @@ palette_open :: proc(state: ^App_State) {
 	p := &state.palette
 	p^ = {}
 	p.query.multiline = false
-	p.origin_theme, p.origin_width = state.theme, state.left_width
+	p.origin_theme, p.origin_width = state.cfg.theme, state.cfg.left_width
 	palette_go(state, .Root, push = false)
 }
 
@@ -160,8 +159,8 @@ palette_close :: proc(state: ^App_State, keep := false) {
 palette_revert :: proc(state: ^App_State) {
 	p := &state.palette
 	if !p.previewing { return }
-	if state.theme != p.origin_theme { settings_apply_theme(state, p.origin_theme) }
-	state.left_width = p.origin_width
+	if state.cfg.theme != p.origin_theme { settings_apply_theme(state, p.origin_theme) }
+	state.cfg.left_width = p.origin_width
 	p.previewing = false
 }
 
@@ -241,13 +240,12 @@ palette_rebuild :: proc(state: ^App_State) {
 
 	switch p.page {
 	case .Root:
-		palette_add(p, {label = "Settings: Theme", detail = THEMES[state.theme].name, kind = .Open_Page, page = .Theme})
-		palette_add(p, {label = "Settings: Colours", detail = color_mode_name(state.colors), kind = .Open_Page, page = .Colors})
+		palette_add(p, {label = "Settings: Theme", detail = THEMES[state.cfg.theme].name, kind = .Open_Page, page = .Theme})
 		palette_add(p, {label = "Settings: Status view", detail = "tree" if state.views[.Status].tree else "flat", kind = .Open_Page, page = .Status_View})
-		palette_add(p, {label = "Settings: Left column width", detail = fmt.tprintf("%d%%", state.left_width), kind = .Open_Page, page = .Left_Width})
-		palette_add(p, {label = "Settings: Pull strategy", detail = pull_strategy_name(state.pull_strategy), kind = .Open_Page, page = .Pull_Strategy})
-		palette_add(p, {label = "Settings: Auto refresh", detail = "on" if state.auto_refresh else "off", kind = .Open_Page, page = .Auto_Refresh})
-		palette_add(p, {label = "Settings: Log level", detail = log_level_name(state.log_enabled, state.log_level), kind = .Open_Page, page = .Log_Level})
+		palette_add(p, {label = "Settings: Left column width", detail = fmt.tprintf("%d%%", state.cfg.left_width), kind = .Open_Page, page = .Left_Width})
+		palette_add(p, {label = "Settings: Pull strategy", detail = pull_strategy_name(state.cfg.pull_strategy), kind = .Open_Page, page = .Pull_Strategy})
+		palette_add(p, {label = "Settings: Auto refresh", detail = "on" if state.cfg.auto_refresh else "off", kind = .Open_Page, page = .Auto_Refresh})
+		palette_add(p, {label = "Settings: Log level", detail = log_level_name(state.cfg.log_enabled, state.cfg.log_level), kind = .Open_Page, page = .Log_Level})
 		palette_add(p, {label = "Settings: Keyboard shortcuts", detail = "edit", kind = .Open_Page, page = .Shortcuts})
 		for c in PALETTE_COMMANDS {
 			if !action_available(state, c.action) { continue }
@@ -256,18 +254,7 @@ palette_rebuild :: proc(state: ^App_State) {
 	case .Theme:
 		for t, i in THEMES {
 			kind := "terminal colours" if i == 0 else ("dark" if t.dark else "light")
-			palette_add(p, {label = t.name, detail = kind, kind = .Choose, value = i, current = i == state.theme})
-		}
-	case .Colors:
-		for m in Color_Mode {
-			label: string
-			switch m {
-			case .Auto: label = "Auto (detect the terminal)"
-			case .True_Color: label = "True colour (24-bit)"
-			case .Ansi256: label = "256 colours"
-			case .Ansi16: label = "16 colours"
-			}
-			palette_add(p, {label = label, detail = color_mode_name(m), kind = .Choose, value = int(m), current = m == state.colors})
+			palette_add(p, {label = t.name, detail = kind, kind = .Choose, value = i, current = i == state.cfg.theme})
 		}
 	case .Status_View:
 		tree := state.views[.Status].tree
@@ -278,16 +265,16 @@ palette_rebuild :: proc(state: ^App_State) {
 		choices := LEFT_WIDTH_CHOICES
 		inserted := false
 		for w in choices {
-			if !inserted && state.left_width < w && state.left_width != w {
-				append(&widths, state.left_width)
+			if !inserted && state.cfg.left_width < w && state.cfg.left_width != w {
+				append(&widths, state.cfg.left_width)
 				inserted = true
 			}
-			if w == state.left_width { inserted = true }
+			if w == state.cfg.left_width { inserted = true }
 			append(&widths, w)
 		}
-		if !inserted { append(&widths, state.left_width) }
+		if !inserted { append(&widths, state.cfg.left_width) }
 		for w in widths {
-			palette_add(p, {label = fmt.tprintf("%d%% of the screen", w), detail = "", kind = .Choose, value = w, current = w == state.left_width})
+			palette_add(p, {label = fmt.tprintf("%d%% of the screen", w), detail = "", kind = .Choose, value = w, current = w == state.cfg.left_width})
 		}
 	case .Pull_Strategy:
 		for s in ([]git.Pull_Strategy{.FF_Only, .Merge, .Rebase}) {
@@ -297,14 +284,14 @@ palette_rebuild :: proc(state: ^App_State) {
 			case .Merge: desc = "merge the upstream into the branch"
 			case .Rebase: desc = "rebase local commits onto the upstream"
 			}
-			palette_add(p, {label = pull_strategy_name(s), detail = desc, kind = .Choose, value = int(s), current = s == state.pull_strategy})
+			palette_add(p, {label = pull_strategy_name(s), detail = desc, kind = .Choose, value = int(s), current = s == state.cfg.pull_strategy})
 		}
 	case .Auto_Refresh:
-		palette_add(p, {label = "On: reload when the window regains focus or git's files change", detail = "on", kind = .Choose, value = 1, current = state.auto_refresh})
-		palette_add(p, {label = "Off: only reload when you press r", detail = "off", kind = .Choose, value = 0, current = !state.auto_refresh})
+		palette_add(p, {label = "On: reload when the window regains focus or git's files change", detail = "on", kind = .Choose, value = 1, current = state.cfg.auto_refresh})
+		palette_add(p, {label = "Off: only reload when you press r", detail = "off", kind = .Choose, value = 0, current = !state.cfg.auto_refresh})
 	case .Log_Level:
 		levels := [?]string{"off", "debug", "info", "warn", "error"}
-		now := log_level_name(state.log_enabled, state.log_level)
+		now := log_level_name(state.cfg.log_enabled, state.cfg.log_level)
 		for l, i in levels { palette_add(p, {label = l, detail = "next start", kind = .Choose, value = i, current = l == now}) }
 	case .Shortcuts:
 		for a in Action {
@@ -403,11 +390,11 @@ palette_preview :: proc(state: ^App_State) {
 	switch p.page {
 	case .Theme:
 		p.previewing = true
-		if state.theme != e.value { settings_apply_theme(state, e.value) }
+		if state.cfg.theme != e.value { settings_apply_theme(state, e.value) }
 	case .Left_Width:
 		p.previewing = true
-		state.left_width = e.value
-	case .Root, .Colors, .Status_View, .Pull_Strategy, .Log_Level, .Auto_Refresh, .Shortcuts, .Shortcut:
+		state.cfg.left_width = e.value
+	case .Root, .Status_View, .Pull_Strategy, .Log_Level, .Auto_Refresh, .Shortcuts, .Shortcut:
 	}
 }
 
@@ -466,11 +453,6 @@ palette_choose :: proc(state: ^App_State, entry: Palette_Entry) {
 		settings_apply_theme(state, entry.value)
 		palette_close(state, keep = true)
 		palette_save(state, {{name = "theme", value = THEMES[entry.value].name}}, fmt.tprintf("Theme: %s", THEMES[entry.value].name))
-	case .Colors:
-		mode := Color_Mode(entry.value)
-		settings_apply_colors(state, mode)
-		palette_close(state)
-		palette_save(state, {{name = "colors", value = color_mode_name(mode)}}, fmt.tprintf("Colours: %s", color_mode_name(mode)))
 	case .Status_View:
 		settings_apply_status_view(state, entry.value == 1)
 		palette_close(state)
@@ -481,15 +463,15 @@ palette_choose :: proc(state: ^App_State, entry: Palette_Entry) {
 		palette_close(state, keep = true)
 		palette_save(state, {{name = "left_width", value = fmt.tprintf("%d", entry.value)}}, fmt.tprintf("Left column width: %d%%", entry.value))
 	case .Pull_Strategy:
-		state.pull_strategy = git.Pull_Strategy(entry.value)
-		name := pull_strategy_name(state.pull_strategy)
+		state.cfg.pull_strategy = git.Pull_Strategy(entry.value)
+		name := pull_strategy_name(state.cfg.pull_strategy)
 		palette_close(state)
 		palette_save(state, {{name = "pull_strategy", value = name}}, fmt.tprintf("Pull strategy: %s", name))
 	case .Auto_Refresh:
-		state.auto_refresh = entry.value == 1
-		name := "true" if state.auto_refresh else "false"
+		state.cfg.auto_refresh = entry.value == 1
+		name := "true" if state.cfg.auto_refresh else "false"
 		palette_close(state)
-		palette_save(state, {{name = "auto_refresh", value = name}}, fmt.tprintf("Auto refresh: %s", "on" if state.auto_refresh else "off"))
+		palette_save(state, {{name = "auto_refresh", value = name}}, fmt.tprintf("Auto refresh: %s", "on" if state.cfg.auto_refresh else "off"))
 	case .Log_Level:
 		levels := [?]string{"off", "debug", "info", "warn", "error"}
 		name := levels[entry.value]
@@ -604,7 +586,6 @@ palette_title :: proc(p: ^Palette, state: ^App_State) -> string {
 	switch p.page {
 	case .Root: return " Command Palette "
 	case .Theme: return " Command Palette › Theme "
-	case .Colors: return " Command Palette › Colours "
 	case .Status_View: return " Command Palette › Status view "
 	case .Left_Width: return " Command Palette › Left column width "
 	case .Pull_Strategy: return " Command Palette › Pull strategy "

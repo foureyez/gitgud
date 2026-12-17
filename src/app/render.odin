@@ -79,7 +79,7 @@ compute_frame :: proc(state: ^App_State, area: tui.Rect) {
 		f.rects[.Detail] = content
 	} else {
 		h_rects := tui.layout_split(
-			tui.layout_horizontal([]tui.Constraint{tui.Percentage(u16(clamp(state.left_width, 15, 85))), tui.Fill(1)}),
+			tui.layout_horizontal([]tui.Constraint{tui.Percentage(u16(clamp(state.cfg.left_width, 15, 85))), tui.Fill(1)}),
 			content,
 			context.temp_allocator,
 		)

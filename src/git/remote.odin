@@ -95,15 +95,6 @@ pull_current :: proc(strategy: Pull_Strategy, dir := "", allocator := context.al
 	return strings.clone("Pulled the latest changes", allocator), ""
 }
 
-pull_strategy_parse :: proc(s: string) -> (Pull_Strategy, bool) {
-	switch {
-	case strings.equal_fold(s, "ff-only"), strings.equal_fold(s, "ff_only"): return .FF_Only, true
-	case strings.equal_fold(s, "merge"): return .Merge, true
-	case strings.equal_fold(s, "rebase"): return .Rebase, true
-	}
-	return {}, false
-}
-
 // fetch_all downloads new commits from every remote and forgets remote branches
 // that were deleted there (--prune). Local branches and the working tree are not
 // touched. Returns git's error text.

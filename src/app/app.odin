@@ -18,9 +18,8 @@ run :: proc() {
 	context.assertion_failure_proc = tui.assertion_failure_proc
 
 	// context is scoped: assigning logger here persists for run() and its callees.
-	cfg := config_init()
-	defer config_destroy(&cfg)
-	logger, log_ok := logging_init(cfg)
+	cfg := config_init() // ownership moves to the app state in app_init
+	logger, log_ok := logging_init(cfg^)
 	context.logger = logger
 	defer if log_ok { logging_shutdown(logger) }
 
@@ -30,25 +29,19 @@ run :: proc() {
 	prof.init(TRACE_FILE)
 	defer prof.shutdown()
 
-	git.init()
+  log_config_warnings(cfg)
 
+	git.init()
 	theme_apply(&THEMES[cfg.theme])
+
 
 	term := tui.init()
 	defer tui.destroy(&term)
-	switch cfg.colors {
-	case .Auto:
-	case .True_Color: tui.terminal_set_color_depth(&term, .True_Color)
-	case .Ansi256: tui.terminal_set_color_depth(&term, .Ansi256)
-	case .Ansi16: tui.terminal_set_color_depth(&term, .Ansi16)
-	}
 	tui.terminal_set_base(&term, theme_base(&THEMES[cfg.theme]))
 
-	app_state := app_init()
-	app_apply_config(&app_state, &cfg)
+	app_state := app_init(cfg) // the state takes ownership of cfg
 	defer app_destroy(&app_state)
-	// Runs before the state, the terminal and (in debug builds) the tracking
-	// allocator are torn down: no worker may still be using any of them.
+
 	defer {
 		tui.terminal_restore() // so a wait for a slow git command is visible on the normal screen
 		shutdown_tasks(&app_state)
@@ -56,8 +49,6 @@ run :: proc() {
 
 	app_tick(&app_state) // starts the first async loads
 
-	// Redraw only when something happened; between events the loop blocks in
-	// poll_event (no idle repaints). Posted events and SIGWINCH wake it.
 	for {
 		{
 			prof.scope("frame")
@@ -83,6 +74,15 @@ run :: proc() {
 		settings_flush(&app_state, &term) // a theme / colour change from the palette
 		app_tick(&app_state) // start loads the new state calls for (coalesced per burst)
 	}
+}
+
+log_config_warnings :: proc(cfg: ^Config) {
+	for w in cfg.warnings {
+		log.warnf("config: %s", w)
+		delete(w)
+	}
+	delete(cfg.warnings)
+	cfg.warnings = nil
 }
 
 // handle_args implements the few command-line options; it returns true when

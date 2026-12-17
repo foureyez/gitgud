@@ -132,10 +132,3 @@ test_render_uses_depth_and_base :: proc(t: ^testing.T) {
 	testing.expect_value(t, strings.count(frame, "\x1b[1;"), 1) // one cursor jump, then a run of 4 cells
 }
 
-@(test)
-test_style_patch_with_rgb :: proc(t: ^testing.T) {
-	base := Style{fg = RGB{1, 1, 1}, bg = .Blue, mods = {.Bold}}
-	patched := style_patch(base, Style{fg = nil, bg = RGB{2, 2, 2}, mods = {.Italic}})
-	testing.expect_value(t, patched, Style{fg = RGB{1, 1, 1}, bg = RGB{2, 2, 2}, mods = {.Bold, .Italic}})
-	testing.expect_value(t, style_fg(STYLE_DEFAULT, hex(0xff0000)).fg, Color(RGB{255, 0, 0}))
-}

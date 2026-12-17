@@ -125,3 +125,13 @@ test_config_edit_file :: proc(t: ^testing.T) {
 	// An unwritable location reports an error instead of panicking.
 	testing.expect(t, config_edit_file(fmt.tprintf("%s/missing-dir/config", dir), {{name = "theme", value = "nord"}}) != "")
 }
+
+@(test)
+test_default_config_is_embedded_with_unix_line_endings :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	text := default_config_text()
+	testing.expect(t, strings.has_prefix(text, "# gitgud configuration"), "the embedded head file is the start of the config")
+	testing.expect(t, strings.contains(text, "\nauto_refresh = true\n"))
+	testing.expect(t, strings.contains(text, "# Keyboard shortcuts: key.<action>"), "the embedded keys file follows")
+	testing.expect(t, !strings.contains(text, "\r"), "a CRLF checkout must not leak into the written file")
+}

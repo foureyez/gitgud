@@ -1,0 +1,17 @@
+[book]
+title = "gitgud"
+description = "A fast, keyboard-driven git TUI written in Odin"
+language = "en"
+src = "docs"
+
+[build]
+build-dir = "build/site"
+
+[output.html]
+default-theme = "navy"
+preferred-dark-theme = "navy"
+git-repository-url = "https://github.com/foureyez/gitgud"
+site-url = "/gitgud/"
+
+[output.html.search]
+limit-results = 20

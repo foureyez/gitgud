@@ -109,9 +109,11 @@ bash build.sh bench                                      # perf regression check
 - Shortcuts are global by default: a handler acts on the view it belongs to and must not check which pane
   has focus. If an action truly depends on focus, say so in `action_available` (the hint bar uses it too)
   rather than guarding inside the handler.
-- User-facing docs live in README.md (Installation, Getting Started, Configuration). `test_readme_config_examples`
-  parses every ```ini example there and checks that every action, setting and theme is documented, so update the
-  README when you add one.
+- User-facing docs are an mdBook in `docs/` (Installation, Getting Started, Configuration, ...; `docs/SUMMARY.md` is the
+  table of contents, `book.toml` the settings; `mdbook serve --open` previews it) and a deliberately short README.md.
+  `test_docs_config_examples` parses every ```ini example in them and checks that every action, setting and theme is
+  documented, so update `docs/configuration.md` when you add one. Pages are published to GitHub Pages by
+  `.github/workflows/docs.yml`.
 - Colours: never hard-code `.Cyan` / RGB values in app code. Use the roles in `S` (`app/theme.odin`); a new
   role means a new field in `Theme` and `Styles` plus an entry in every theme. Widgets in `src/tui` take their
   colours as parameters or use nil (the base style fills them in).
@@ -123,13 +125,13 @@ bash build.sh bench                                      # perf regression check
 - Every git call goes through `git.run`, which passes `--literal-pathspecs`. Pass file names as plain arguments (after
   `--`), and pass both paths of a rename when unstaging it.
 - Settings that can change at runtime live in three places that must agree: the config parser (`config_parse`),
-  the palette page (`palette.odin`) and `settings_apply_*`, plus the README table. A theme change must go through
+  the palette page (`palette.odin`) and `settings_apply_*`, plus the table in `docs/configuration.md`. A theme change must go through
   `settings_apply_theme` (it only sets `theme_dirty`); never call `theme_apply` or write `S` from an event handler or
   a test, because `settings_flush` is the one place that rebuilds rows and diffs with the new styles.
 - Anything the palette saves goes through `config_save`, never by writing the config file directly, so comments and
   the user's other lines survive. Tests must set `state.config_path` to a temporary file.
-- README pictures are generated (`tools/screenshots.py`); regenerate them after a visible UI change. A test checks that
-  every picture the README links exists.
+- Documentation pictures are generated (`tools/screenshots.py` into `docs/screenshots/`); regenerate them after a visible
+  UI change. A test checks that every picture the README and docs link exists.
 - Anything that changes the repository is an `is_mutation` job. Read-only helpers (`Last_Message`, `Copy`, loads) are not.
   A new destructive operation gets a *strict* confirmation (`modal_confirm(..., strict = true)`) that says exactly what
   will happen, and identifies its target by something stable (a hash), not a list position.
@@ -137,4 +139,4 @@ bash build.sh bench                                      # perf regression check
   views) must `shutdown_tasks` or use a state with no loaded lists, or it leaks and races with other tests.
 - Text that comes from git (names, subjects, paths) goes through `printable` before it is drawn.
 - New actions: KEY_INFO entry, enum value, `apply_action` / `action_available` cases, a palette command, a hint
-  group if it should be advertised, and the README (the test fails until the action is in the key table).
+  group if it should be advertised, and `docs/configuration.md` (the test fails until the action is in the key table).

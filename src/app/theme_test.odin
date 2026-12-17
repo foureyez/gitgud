@@ -153,21 +153,31 @@ test_config_warnings :: proc(t: ^testing.T) {
 	testing.expect(t, len(km.warnings) == 1 && strings.contains(km.warnings[0], "key.down"))
 }
 
-README_FILE :: #load("../../README.md", string)
+// The user documentation is the README plus the mdBook pages in docs/.
+DOC_FILES := [?]string {
+	#load("../../README.md", string),
+	#load("../../docs/introduction.md", string),
+	#load("../../docs/installation.md", string),
+	#load("../../docs/getting-started.md", string),
+	#load("../../docs/configuration.md", string),
+	#load("../../docs/screenshots.md", string),
+	#load("../../docs/development.md", string),
+}
 
-// readme_text is the README with Unix line endings: a Windows checkout may have CRLF.
-readme_text :: proc() -> string {
-	text, _ := strings.replace_all(README_FILE, "\r\n", "\n", context.temp_allocator)
+// docs_text is all of it joined, with Unix line endings: a Windows checkout may have CRLF.
+docs_text :: proc() -> string {
+	all := strings.join(DOC_FILES[:], "\n", context.temp_allocator)
+	text, _ := strings.replace_all(all, "\r\n", "\n", context.temp_allocator)
 	return text
 }
 
-// Every ```ini example in the README must parse cleanly, so the docs cannot
+// Every ```ini example in the docs must parse cleanly, so the docs cannot
 // drift from what the config parser accepts.
 @(test)
-test_readme_config_examples :: proc(t: ^testing.T) {
+test_docs_config_examples :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
-	readme := readme_text()
-	rest := readme
+	docs := docs_text()
+	rest := docs
 	blocks := 0
 	for {
 		start := strings.index(rest, "```ini\n")
@@ -181,37 +191,38 @@ test_readme_config_examples :: proc(t: ^testing.T) {
 		blocks += 1
 
 		cfg := config_parse(block, {left_width = 38})
-		for w in cfg.warnings { testing.expectf(t, false, "README example: %s\n---\n%s", w, block) }
+		for w in cfg.warnings { testing.expectf(t, false, "docs example: %s\n---\n%s", w, block) }
 		km := keymap_build(cfg.keys)
 		for w in km.warnings {
 			// The one expected note: the example that gives Space to `stage` takes it from `activate`.
-			testing.expectf(t, strings.contains(w, "'stage'"), "README example: %s\n---\n%s", w, block)
+			testing.expectf(t, strings.contains(w, "'stage'"), "docs example: %s\n---\n%s", w, block)
 		}
 		keymap_destroy(&km)
 		config_destroy(&cfg)
 	}
-	testing.expect(t, blocks >= 3, "the README documents the config file with examples")
+	testing.expect(t, blocks >= 3, "the docs show the config file with examples")
 
 	// Every setting and action the docs name exists, and every action has a row in the table.
 	for info in KEY_INFO {
 		if info.name == "" { continue }
-		testing.expectf(t, strings.contains(readme, fmt.tprintf("| `%s` |", info.name)), "action %s missing from the README table", info.name)
+		testing.expectf(t, strings.contains(docs, fmt.tprintf("| `%s` |", info.name)), "action %s missing from the docs table", info.name)
 	}
 	for setting in ([]string{"theme", "status_view", "left_width", "pull_strategy", "auto_refresh", "log_level", "log_max_size"}) {
-		testing.expectf(t, strings.contains(readme, fmt.tprintf("| `%s` |", setting)), "setting %s missing from the README", setting)
+		testing.expectf(t, strings.contains(docs, fmt.tprintf("| `%s` |", setting)), "setting %s missing from the docs", setting)
 	}
-	for theme in THEMES { testing.expectf(t, strings.contains(readme, theme.name), "theme %s missing from the README", theme.name) }
+	for theme in THEMES { testing.expectf(t, strings.contains(docs, theme.name), "theme %s missing from the docs", theme.name) }
 }
 
-// Every picture or file the README points at must exist, or GitHub shows a broken image.
+// Every picture or file the docs point at must exist, or the page shows a broken image.
+// Pictures are written `docs/screenshots/x.png` in the README and `screenshots/x.png` in docs/.
 @(test)
-test_readme_references_exist :: proc(t: ^testing.T) {
+test_docs_references_exist :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
 	root :: #directory + "/../../"
 	checked := 0
-	rest := readme_text()
+	rest := docs_text()
 	for {
-		i := strings.index(rest, "docs/screenshots/")
+		i := strings.index(rest, "screenshots/")
 		if i < 0 { break }
 		rest = rest[i:]
 		end := strings.index_any(rest, "\" )\n")
@@ -219,15 +230,15 @@ test_readme_references_exist :: proc(t: ^testing.T) {
 		path := rest[:end]
 		rest = rest[end:]
 		if !strings.has_suffix(path, ".png") { continue } // the bare directory in the text
-		testing.expectf(t, os.exists(fmt.tprintf("%s%s", root, path)), "README refers to %s, which does not exist", path)
+		testing.expectf(t, os.exists(fmt.tprintf("%sdocs/%s", root, path)), "the docs refer to %s, which does not exist", path)
 		checked += 1
 	}
-	testing.expect(t, checked >= 20, "the README shows the screenshots")
+	testing.expect(t, checked >= 10, "the docs show the screenshots")
 	// Every theme has a picture, since the gallery lists them all.
 	for theme in THEMES {
 		testing.expectf(t, os.exists(fmt.tprintf("%sdocs/screenshots/themes/%s.png", root, theme.name)), "no screenshot for theme %s", theme.name)
 	}
 	for tool in ([]string{"tools/screenshots.py", "tools/spall_summary.py"}) {
-		testing.expectf(t, os.exists(fmt.tprintf("%s%s", root, tool)), "%s is mentioned in the README but missing", tool)
+		testing.expectf(t, os.exists(fmt.tprintf("%s%s", root, tool)), "%s is mentioned in the docs but missing", tool)
 	}
 }

@@ -1,21 +1,28 @@
 #!/usr/bin/env python3
-"""Generate the README screenshots from the real gitgud binary.
+"""Generate the documentation screenshots from the real gitgud binary, drawn by Ghostty.
 
-It builds a demo repository, runs gitgud in a pseudo-terminal, feeds it keys, reads
-the terminal screen (colours included) with pyte and draws it as a PNG with Pillow.
-Nothing is mocked: every image is what the app really draws.
+It builds a demo repository, runs gitgud in a pseudo-terminal and feeds it keys (the
+screen is also read with pyte, so scenes can wait for what they need). Everything the
+app writes is mirrored into a real Ghostty window, which is then captured with
+`screencapture`. Nothing is mocked and no font is faked: every image is what a modern
+terminal really draws.
 
-    python3 -m venv /tmp/shotenv && /tmp/shotenv/bin/pip install pillow pyte
+    python3 -m venv /tmp/shotenv && /tmp/shotenv/bin/pip install pillow pyte pyobjc-framework-Quartz
     bash build.sh release
     /tmp/shotenv/bin/python tools/screenshots.py                 # everything
     /tmp/shotenv/bin/python tools/screenshots.py --only overview,palette
     /tmp/shotenv/bin/python tools/screenshots.py --only none --themes nord,dracula
 
-The pictures are written to docs/screenshots/. The renderer needs a monospace font
-with box-drawing characters; it uses Menlo (macOS) and falls back to DejaVu Sans Mono
-(Linux). Set --font to use another file.
+Requirements: macOS, Ghostty (1.3 or newer) in /Applications, and Screen Recording
+permission for the app you run this from (System Settings > Privacy & Security). Each
+picture opens its own Ghostty instance with a private config, so your own Ghostty
+windows and settings are not touched; keep the screen unlocked and do not cover the
+new window while the tool runs.
+
+The pictures are written to docs/screenshots/.
 """
 import argparse
+import errno
 import os
 import pty
 import select
@@ -30,7 +37,8 @@ import fcntl
 import termios
 
 import pyte
-from PIL import Image, ImageDraw, ImageFont
+import Quartz
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -315,15 +323,21 @@ class Session:
         fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
         self.screen = pyte.Screen(cols, rows)
         self.stream = pyte.ByteStream(self.screen)
+        self.log = bytearray()  # everything the app has written so far
+        self.mirror = None  # a Viewer that shows the same bytes
 
     def settle(self, seconds=0.5):
         end = time.time() + seconds
         while time.time() < end:
             if select.select([self.fd], [], [], 0.05)[0]:
                 try:
-                    self.stream.feed(os.read(self.fd, 65536))
+                    data = os.read(self.fd, 65536)
                 except OSError:
                     return
+                self.stream.feed(data)
+                self.log.extend(data)
+                if self.mirror:
+                    self.mirror.write(data)
 
     def send(self, data, wait=0.4):
         if isinstance(data, str):
@@ -335,6 +349,8 @@ class Session:
         return "\n".join(self.screen.display)
 
     def close(self):
+        if self.mirror:
+            self.mirror.close()
         try:
             os.kill(self.pid, signal.SIGKILL)
             os.waitpid(self.pid, 0)
@@ -342,164 +358,208 @@ class Session:
             pass
 
 
-# ───────────────────────── drawing the screen ─────────────────────────
+# ───────────────────────── Ghostty ─────────────────────────
 
-# The 16 palette colours of the terminal the pictures pretend to be (used by the
-# `default` theme, which leaves colours to the terminal). A dark "One Half" style palette.
-ANSI = {
-    "black": "282c34", "red": "e06c75", "green": "98c379", "brown": "e5c07b", "blue": "61afef",
-    "magenta": "c678dd", "cyan": "56b6c2", "white": "dcdfe4",
-    "brightblack": "5c6370", "brightred": "e06c75", "brightgreen": "98c379", "brightbrown": "e5c07b",
-    "brightblue": "61afef", "brightmagenta": "c678dd", "brightcyan": "56b6c2", "brightwhite": "ffffff",
-}
-DEFAULT_FG, DEFAULT_BG = "dcdfe4", "282c34"
+GHOSTTY_APP = "/Applications/Ghostty.app"
 
 
-def font_candidates():
-    return {
-        "regular": ["/System/Library/Fonts/Menlo.ttc", "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
-                    "/usr/share/fonts/dejavu/DejaVuSansMono.ttf"],
-        "bold": ["/System/Library/Fonts/Menlo.ttc", "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf",
-                 "/usr/share/fonts/dejavu/DejaVuSansMono-Bold.ttf"],
-        "fallback": ["/Library/Fonts/Arial Unicode.ttf", "/System/Library/Fonts/Apple Symbols.ttf",
-                     "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"],
-    }
+class CaptureError(Exception):
+    """A window that did not show up or could not be captured; usually transient, so the picture is retried."""
 
 
-# Box-drawing characters are drawn as lines that fill the whole cell, like a terminal
-# does, instead of using font glyphs (which leave gaps between rows). Each entry:
-# (left, right, up, down, weight, rounded) with weight 1 = light, 2 = heavy.
-BOX = {
-    "─": (1, 1, 0, 0, 1, False), "│": (0, 0, 1, 1, 1, False),
-    "┌": (0, 1, 0, 1, 1, False), "┐": (1, 0, 0, 1, 1, False), "└": (0, 1, 1, 0, 1, False), "┘": (1, 0, 1, 0, 1, False),
-    "╭": (0, 1, 0, 1, 1, True), "╮": (1, 0, 0, 1, 1, True), "╰": (0, 1, 1, 0, 1, True), "╯": (1, 0, 1, 0, 1, True),
-    "━": (1, 1, 0, 0, 2, False), "┃": (0, 0, 1, 1, 2, False),
-    "┏": (0, 1, 0, 1, 2, False), "┓": (1, 0, 0, 1, 2, False), "┗": (0, 1, 1, 0, 2, False), "┛": (1, 0, 1, 0, 2, False),
-}
+OPEN_VIEWERS = []  # every Viewer not yet closed, so a failed attempt can clean up after itself
 
 
-class Renderer:
-    def __init__(self, size=15, font_path=None):
-        from fontTools.ttLib import TTFont, TTCollection  # noqa: F401  (glyph coverage checks)
-        cands = font_candidates()
-        regular = font_path or next(p for p in cands["regular"] if os.path.exists(p))
-        bold = font_path or next(p for p in cands["bold"] if os.path.exists(p))
-        self.fonts = {}
-        self.fonts["regular"] = ImageFont.truetype(regular, size, index=0)
-        self.fonts["bold"] = ImageFont.truetype(bold, size, index=1 if bold.endswith(".ttc") else 0)
-        self.fallbacks = [ImageFont.truetype(p, size) for p in cands["fallback"] if os.path.exists(p)]
-        self.coverage = {}
-        self.cw = round(self.fonts["regular"].getlength("M"))
-        ascent, descent = self.fonts["regular"].getmetrics()
-        self.ch = ascent + descent + 3
-        self.ascent = ascent
+def ghostty_windows(pid):
+    """The on-screen, normal-level windows of a process, as (window id, width, height in points)."""
+    found = []
+    for w in Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionOnScreenOnly, Quartz.kCGNullWindowID):
+        if w.get("kCGWindowOwnerPID") == pid and w.get("kCGWindowLayer") == 0:
+            b = w["kCGWindowBounds"]
+            if b["Width"] > 100 and b["Height"] > 100:
+                found.append((w["kCGWindowNumber"], b["Width"], b["Height"]))
+    return found
 
-    def has_glyph(self, font, ch):
-        key = (id(font), ch)
-        if key not in self.coverage:
-            try:
-                mask = font.getmask(ch)
-                # A missing glyph renders as the font's .notdef box or nothing; compare with a char that cannot exist.
-                missing = font.getmask("\uffff")
-                self.coverage[key] = bool(mask.getbbox()) and (mask.size != missing.size or bytes(mask) != bytes(missing))
-            except Exception:
-                self.coverage[key] = False
-        return self.coverage[key]
 
-    def pick(self, ch, bold):
-        primary = self.fonts["bold" if bold else "regular"]
-        for font in [primary, self.fonts["regular"], *self.fallbacks]:
-            if self.has_glyph(font, ch):
-                return font
-        return primary
+class Viewer:
+    """A private Ghostty instance showing the bytes it is given, like a terminal showing a program.
 
-    def draw_box(self, d, ch, px, py, color):
-        left, right, up, down, weight, rounded = BOX[ch]
-        width = 1 if weight == 1 else 3
-        cx, cy = px + self.cw // 2, py + self.ch // 2
-        x1, y1 = px + self.cw - 1, py + self.ch - 1
-        r = min(self.cw, self.ch) // 2 - 1
-        if rounded:
-            # Straight parts start where the arc ends.
-            if right and down:
-                d.arc([cx, cy, cx + 2 * r, cy + 2 * r], 180, 270, fill=color, width=width)
-                d.line([cx + r, cy, x1, cy], fill=color, width=width)
-                d.line([cx, cy + r, cx, y1], fill=color, width=width)
-            elif left and down:
-                d.arc([cx - 2 * r, cy, cx, cy + 2 * r], 270, 360, fill=color, width=width)
-                d.line([px, cy, cx - r, cy], fill=color, width=width)
-                d.line([cx, cy + r, cx, y1], fill=color, width=width)
-            elif right and up:
-                d.arc([cx, cy - 2 * r, cx + 2 * r, cy], 90, 180, fill=color, width=width)
-                d.line([cx + r, cy, x1, cy], fill=color, width=width)
-                d.line([cx, py, cx, cy - r], fill=color, width=width)
-            else:
-                d.arc([cx - 2 * r, cy - 2 * r, cx, cy], 0, 90, fill=color, width=width)
-                d.line([px, cy, cx - r, cy], fill=color, width=width)
-                d.line([cx, py, cx, cy - r], fill=color, width=width)
-            return
-        if left: d.line([px, cy, cx, cy], fill=color, width=width)
-        if right: d.line([cx, cy, x1, cy], fill=color, width=width)
-        if up: d.line([cx, py, cx, cy], fill=color, width=width)
-        if down: d.line([cx, cy, cx, y1], fill=color, width=width)
+    The window runs `cat` on a FIFO that the Session writes the app's output to, so what
+    Ghostty draws is exactly what the app printed.
+    """
+
+    def __init__(self, tmp, rows, cols, args):
+        self.rows, self.cols = rows, cols
+        self.dir = tempfile.mkdtemp(dir=tmp)
+        self.fifo = os.path.join(self.dir, "stream")
+        os.mkfifo(self.fifo)
+        size_file = os.path.join(self.dir, "size")
+        script = os.path.join(self.dir, "viewer.sh")
+        with open(script, "w") as f:
+            # Report the real grid size once the window has settled, then show the stream.
+            # `-echo` alone looks like a password prompt to Ghostty, which would draw a padlock; `-icanon` avoids that.
+            f.write(f"#!/bin/sh\nsleep 1\nstty -echo -icanon\nstty size > '{size_file}'\nexec cat '{self.fifo}'\n")
+        os.chmod(script, 0o755)
+        conf = os.path.join(self.dir, "ghostty.conf")
+        lines = [
+            "config-default-files = false",
+            f"command = {script}",
+            f"theme = {args.ghostty_theme}",
+            f"font-size = {args.font_size}",
+            f"window-width = {cols + 6}",  # window managers (tiling ones, e.g. AeroSpace) may make it bigger: the
+            f"window-height = {rows + 4}",  # app only uses its top-left corner and the rest is cropped away
+            "window-padding-x = 10",
+            "window-padding-y = 8",
+            "macos-titlebar-style = transparent",
+            "window-theme = dark",
+            "title = gitgud",
+            "cursor-style = block",
+            "cursor-style-blink = false",
+            "background-opacity = 1",
+            "confirm-close-surface = false",
+            "resize-overlay = never",
+            "window-save-state = never",
+            "quit-after-last-window-closed = true",
+            "auto-update = off",
+            "shell-integration = none",
+            "macos-auto-secure-input = false",  # no padlock over the status bar when a password field has focus
+            "macos-secure-input-indication = false",
+        ]
+        if args.font_family:
+            lines.append(f"font-family = {args.font_family}")
+        with open(conf, "w") as f:
+            f.write("\n".join(lines) + "\n")
+
+        subprocess.run(["open", "-n", "-a", GHOSTTY_APP, "--args", f"--config-file={conf}"], check=True)
+        self.pid = self._find_pid(conf)
+        self.fd = self._open_fifo()
+        OPEN_VIEWERS.append(self)
+        self.window = self._wait_window(size_file)
 
     @staticmethod
-    def rgb(name, default):
-        if name == "default":
-            name = default
-        name = ANSI.get(name, name)
-        return tuple(int(name[i:i + 2], 16) for i in (0, 2, 4))
+    def _find_pid(conf):
+        for _ in range(100):
+            out = subprocess.run(["pgrep", "-f", "--", f"--config-file={conf}"], capture_output=True, text=True).stdout.split()
+            if out:
+                return int(out[0])
+            time.sleep(0.1)
+        raise SystemExit("Ghostty did not start (is it installed in /Applications?)")
 
-    def draw(self, screen, title="gitgud", pad=14, bar=34):
-        cols, rows = screen.columns, screen.lines
-        w, h = cols * self.cw, rows * self.ch
-        img = Image.new("RGB", (w, h), self.rgb("default", DEFAULT_BG))
-        d = ImageDraw.Draw(img)
+    def _open_fifo(self):
+        for _ in range(200):  # the window's `cat` opens the other end when it is up
+            try:
+                return os.open(self.fifo, os.O_WRONLY | os.O_NONBLOCK)
+            except OSError as e:
+                if e.errno != errno.ENXIO:
+                    raise
+                time.sleep(0.1)
+        raise CaptureError("the Ghostty window did not open its terminal")
 
-        for y in range(rows):
-            row = screen.buffer[y]
-            for x in range(cols):
-                c = row[x]
-                fg, bg = self.rgb(c.fg, DEFAULT_FG), self.rgb(c.bg, DEFAULT_BG)
-                if c.reverse:
-                    fg, bg = bg, fg
-                px, py = x * self.cw, y * self.ch
-                if bg != self.rgb("default", DEFAULT_BG):
-                    d.rectangle([px, py, px + self.cw - 1, py + self.ch - 1], fill=bg)
-                ch = c.data
-                if ch in BOX:
-                    self.draw_box(d, ch, px, py, fg)
-                elif ch == "█":
-                    d.rectangle([px, py, px + self.cw - 1, py + self.ch - 1], fill=fg)
-                elif ch and ch != " ":
-                    font = self.pick(ch, c.bold)
-                    d.text((px, py + 1), ch, font=font, fill=fg)
-                    if c.underscore:
-                        d.line([px, py + self.ch - 3, px + self.cw, py + self.ch - 3], fill=fg)
+    def _wait_window(self, size_file):
+        flags = fcntl.fcntl(self.fd, fcntl.F_GETFL)
+        fcntl.fcntl(self.fd, fcntl.F_SETFL, flags & ~os.O_NONBLOCK)
+        for _ in range(100):
+            wins = ghostty_windows(self.pid)
+            if wins and os.path.exists(size_file) and open(size_file).read().strip():
+                break
+            time.sleep(0.1)
+        else:
+            raise CaptureError("no Ghostty window appeared; is Screen Recording permission granted and the screen unlocked?")
+        rows, cols = map(int, open(size_file).read().split())
+        if rows < self.rows or cols < self.cols:
+            raise SystemExit(
+                f"the Ghostty window is {cols}x{rows} cells but the app needs {self.cols}x{self.rows}: "
+                "the screen is too small for it; use a smaller --font-size"
+            )
+        self.window_width_pt = wins[0][1]
+        return wins[0][0]
 
-        # A terminal-window frame around it, on a transparent background.
-        win_w, win_h = w + 2 * pad, h + 2 * pad + bar
-        out = Image.new("RGBA", (win_w + 24, win_h + 24), (0, 0, 0, 0))
-        shadow = Image.new("RGBA", out.size, (0, 0, 0, 0))
-        sd = ImageDraw.Draw(shadow)
-        sd.rounded_rectangle([14, 20, 14 + win_w, 20 + win_h], radius=12, fill=(0, 0, 0, 90))
-        from PIL import ImageFilter
-        out = Image.alpha_composite(out, shadow.filter(ImageFilter.GaussianBlur(9)))
-        window = Image.new("RGBA", (win_w, win_h), (0, 0, 0, 0))
-        wd = ImageDraw.Draw(window)
-        frame = self.rgb("default", DEFAULT_BG)
-        wd.rounded_rectangle([0, 0, win_w - 1, win_h - 1], radius=12, fill=frame + (255,))
-        bar_color = tuple(max(c - 8, 0) for c in frame)
-        wd.rounded_rectangle([0, 0, win_w - 1, bar + 10], radius=12, fill=bar_color + (255,))
-        wd.rectangle([0, bar - 6, win_w - 1, bar + 10], fill=frame + (255,))
-        for i, color in enumerate(((255, 95, 86), (255, 189, 46), (39, 201, 63))):
-            wd.ellipse([16 + i * 22, bar // 2 - 6, 28 + i * 22, bar // 2 + 6], fill=color + (255,))
-        tfont = self.fonts["regular"]
-        tw = tfont.getlength(title)
-        wd.text(((win_w - tw) / 2, bar // 2 - 8), title, font=tfont, fill=(150, 154, 163, 255))
-        window.paste(img, (pad, bar + pad))
-        out.alpha_composite(window, (6, 6))
-        return out
+    def calibrate(self, tmp_png):
+        """Find where the app's rows x cols cells are inside the (possibly larger) window."""
+        fill = "\x1b[0m\x1b[?1049l\x1b[2J\x1b[48;2;255;0;255m"
+        fill += "".join(f"\x1b[{r};1H" + " " * self.cols for r in range(1, self.rows + 1)) + "\x1b[0m"
+        self.write(fill.encode())
+        time.sleep(0.8)
+        img = self.capture(tmp_png)
+        r, g, b, _ = img.split()
+        mask = ImageChops.multiply(
+            ImageChops.multiply(r.point(lambda v: 255 if v > 200 else 0), g.point(lambda v: 255 if v < 80 else 0)),
+            b.point(lambda v: 255 if v > 200 else 0),
+        )
+        self.crop = mask.getbbox()
+        if not self.crop:
+            raise SystemExit("could not find the terminal grid in the capture")
+        self.scale = img.width / self.window_width_pt
+
+    def write(self, data):
+        os.write(self.fd, data)
+
+    def show(self, log):
+        """Start from a clean terminal and replay everything the app has printed."""
+        self.write(b"\x1b[0m\x1b[?1049l\x1b[2J\x1b[3J\x1b[H" + bytes(log))
+
+    def capture(self, path):
+        for _ in range(8):
+            wins = ghostty_windows(self.pid)
+            if wins:
+                self.window = wins[0][0]
+                done = subprocess.run(["screencapture", "-x", "-o", f"-l{self.window}", path], capture_output=True)
+                if done.returncode == 0 and os.path.exists(path) and os.path.getsize(path) > 1000:
+                    return Image.open(path).convert("RGBA")
+            time.sleep(0.6)
+        raise CaptureError("screencapture produced nothing: is Screen Recording permission granted and the screen unlocked?")
+
+    def close(self):
+        if self in OPEN_VIEWERS:
+            OPEN_VIEWERS.remove(self)
+        try:
+            os.close(self.fd)
+        except OSError:
+            pass
+        for _ in range(30):  # `cat` ends with the FIFO, which closes the window and quits this instance
+            try:
+                os.kill(self.pid, 0)
+            except OSError:
+                break
+            time.sleep(0.1)
+        else:
+            os.kill(self.pid, signal.SIGTERM)
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+
+TITLE_FONT = "/System/Library/Fonts/Helvetica.ttc"
+
+
+def decorate(grid, scale, title="gitgud"):
+    """Put the terminal grid in a macOS-style window: title bar, rounded corners and a soft shadow."""
+    px = lambda points: round(points * scale)
+    bg = grid.getpixel((2, 2))[:3]
+    luma = 0.2126 * bg[0] + 0.7152 * bg[1] + 0.0722 * bg[2]
+    bar_h, radius, margin = px(30), px(10), px(28)
+    w, h = grid.width, grid.height + bar_h
+    win = Image.new("RGBA", (w, h), bg + (255,))
+    win.paste(grid, (0, bar_h))
+    d = ImageDraw.Draw(win)
+    for i, colour in enumerate(("#ff5f57", "#febc2e", "#28c840")):
+        cx, cy, r = px(18) + i * px(20), bar_h // 2, px(6)
+        d.ellipse((cx - r, cy - r, cx + r, cy + r), fill=colour)
+    font = ImageFont.truetype(TITLE_FONT, px(13))
+    ink = (70, 70, 70) if luma > 140 else (150, 150, 150)
+    d.text((w // 2, bar_h // 2), title, font=font, fill=ink, anchor="mm")
+    mask = Image.new("L", win.size, 0)
+    ImageDraw.Draw(mask).rounded_rectangle((0, 0, w - 1, h - 1), radius, fill=255)
+    win.putalpha(mask)
+    # A hairline so a window never melts into a page of the same colour.
+    line = (255, 255, 255, 40) if luma <= 140 else (0, 0, 0, 40)
+    ImageDraw.Draw(win).rounded_rectangle((0, 0, w - 1, h - 1), radius, outline=line, width=max(1, px(0.5)))
+
+    canvas = Image.new("RGBA", (w + 2 * margin, h + 2 * margin), (0, 0, 0, 0))
+    shadow = Image.new("L", canvas.size, 0)
+    shadow.paste(mask.point(lambda a: int(a * 0.5)), (margin, margin + margin // 3))
+    shadow = shadow.filter(ImageFilter.GaussianBlur(margin / 2.4))
+    canvas.paste(Image.new("RGBA", canvas.size, (0, 0, 0, 255)), (0, 0), shadow)
+    canvas.alpha_composite(win, (margin, margin))
+    return canvas
 
 
 # ───────────────────────── the scenes ─────────────────────────
@@ -520,7 +580,6 @@ def all_themes(binary):
 class Context:
     def __init__(self, args, work, tmp):
         self.args, self.work, self.tmp = args, work, tmp
-        self.renderer = Renderer(args.size, args.font)
 
     def session(self, theme="default", rows=32, cols=120, extra_config="", cwd=None):
         home = tempfile.mkdtemp(dir=self.tmp)
@@ -529,14 +588,26 @@ class Context:
         with open(os.path.join(cfgdir, "config"), "w") as f:
             f.write(f"theme = {theme}\ncolors = truecolor\n{extra_config}")
         s = Session(self.args.binary, cwd or self.work, home, rows, cols)
+        s.mirror = Viewer(self.tmp, rows, cols, self.args)
+        s.mirror.calibrate(os.path.join(self.tmp, "calibrate.png"))
+        s.mirror.show(b"")
         s.settle(1.6)
+        s.mirror.show(s.log)  # everything printed while the window was starting
+        time.sleep(0.4)
         return s
 
     def save(self, session, name, title="gitgud"):
         path = os.path.join(self.args.out, name + ".png")
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        img = self.renderer.draw(session.screen, title)
-        # A terminal picture has few distinct colours: 256 are indistinguishable and the file is 4x smaller.
+        session.settle(0.4)
+        time.sleep(0.5)  # let Ghostty draw what it was sent
+        viewer = session.mirror
+        shot = viewer.capture(os.path.join(self.tmp, "capture.png"))
+        img = decorate(shot.crop(viewer.crop), viewer.scale, title)
+        limit = 1000 if name.startswith("themes/") else 1700  # the gallery shows themes small
+        if img.width > limit:
+            img = img.resize((limit, round(img.height * limit / img.width)), Image.LANCZOS)
+        # Terminal text has few distinct colours: 256 look the same and the file is much smaller.
         img.quantize(colors=256, method=Image.Quantize.FASTOCTREE, dither=Image.Dither.NONE).save(path, optimize=True)
         print(f"  {os.path.relpath(path, ROOT)}  ({os.path.getsize(path) // 1024} KB)")
 
@@ -560,174 +631,29 @@ def scene_overview(ctx, theme="default", name=None):
     s.close()
 
 
-def scene_branches(ctx):
-    s = ctx.session(rows=36)
-    s.send("2")  # Branches pane, Local tab: ↑ / ↓ show how far each branch is from its upstream
-    for _ in range(4):
-        if any("▶" in line and "feature" in line for line in s.screen.display[2:30]):
-            break
-        s.send("k", 0.2)
-    s.settle(0.5)
-    ctx.save(s, "branches")
-    s.close()
-
-
-def scene_commit_form(ctx):
-    s = ctx.session()
-    s.send("c", 0.6)
-    s.send("Run one repository mutation at a time", 0.2)
-    s.send("\t", 0.2)
-    s.send("Stage, check out, commit, push and pull no longer overlap.", 0.2)
-    s.send("\x1b\r", 0.2)
-    s.send("A second keypress now reports \"Busy\" instead of racing.", 0.6)
-    ctx.save(s, "commit-form")
-    s.close()
-
-
-def scene_discard(ctx):
-    s = ctx.session(rows=36)
-    for _ in range(14):  # select the src/ folder row
-        if any("▶" in line and "src/" in line for line in s.screen.display[2:16]):
-            break
-        s.send("j", 0.15)
-    s.send("d", 0.7)
-    ctx.save(s, "discard")
-    s.close()
-
-
-def scene_staged_unstaged(ctx):
-    s = ctx.session(rows=36)
-    select_status_row(s, "buffer.odin")
-    s.settle(0.6)
-    ctx.save(s, "staged-unstaged")
-    s.close()
-
-
-def scene_filter(ctx):
-    s = ctx.session(rows=36)
-    s.send("/", 0.4)
-    s.send("app", 0.7)
-    ctx.save(s, "filter")
-    s.close()
-
-
-def scene_new_branch(ctx):
-    s = ctx.session(rows=36)
-    s.send("2", 0.4)
-    s.send("n", 0.6)
-    s.send("feature/stash-commands", 0.5)
-    ctx.save(s, "new-branch")
-    s.close()
-
-
-def scene_amend(ctx):
-    s = ctx.session(rows=36)
-    s.send("A", 1.0)
-    ctx.save(s, "amend")
-    s.close()
-
-
-def scene_stash_drop(ctx):
-    s = ctx.session(rows=36)
-    s.send("4", 0.5)
-    s.send("d", 0.7)
-    ctx.save(s, "stash-drop")
-    s.close()
-
-
-def scene_not_a_repo(ctx):
-    empty = "/tmp/notes"  # a short, neutral path for the picture
-    os.makedirs(empty, exist_ok=True)
-    s = ctx.session(rows=28, cwd=empty)
-    ctx.save(s, "not-a-repo")
-    s.close()
-
-
-def scene_zoom(ctx):
-    s = ctx.session()
-    s.send("z", 0.6)
-    ctx.save(s, "zoom")
-    s.close()
-
-
-def scene_maximized(ctx):
-    s = ctx.session()
-    s.send("3")
-    s.send(".", 0.6)
-    ctx.save(s, "maximized")
-    s.close()
-
-
-def scene_help(ctx):
-    s = ctx.session(rows=36)
-    s.send("?", 0.6)
-    ctx.save(s, "help")
-    s.close()
-
-
 def scene_palette(ctx):
     s = ctx.session()
     s.send("\x10", 0.7)
     ctx.save(s, "palette")
-    s.send("push", 0.5)
-    ctx.save(s, "palette-search")
-    s.close()
-
-
-def scene_palette_themes(ctx):
-    s = ctx.session()
-    s.send("\x10", 0.5)
-    s.send("theme", 0.3)
-    s.send("\r", 0.5)
-    for _ in range(4):  # move to catppuccin-latte? no: a dark one a few steps down, previewed live
-        s.send("\x1b[B", 0.25)
-    s.settle(0.6)
-    ctx.save(s, "palette-themes")
-    s.close()
-
-
-def scene_palette_shortcuts(ctx):
-    s = ctx.session()
-    s.send("\x10", 0.5)
-    s.send("shortcuts", 0.3)
-    s.send("\r", 0.5)
-    s.send("commit", 0.4)
-    ctx.save(s, "palette-shortcuts")
-    s.send("\r", 0.4)
-    s.send("\r", 0.5)
-    ctx.save(s, "palette-capture")
-    s.close()
-
-
-def scene_palette_settings(ctx):
-    s = ctx.session()
-    s.send("\x10", 0.5)
-    s.send("left", 0.3)
-    s.send("\r", 0.5)
-    s.send("\x1b[B", 0.5)
-    ctx.save(s, "palette-width")
     s.close()
 
 
 SCENES = {
     "overview": scene_overview,
-    "branches": scene_branches,
-    "commit-form": scene_commit_form,
-    "discard": scene_discard,
-    "staged-unstaged": scene_staged_unstaged,
-    "filter": scene_filter,
-    "new-branch": scene_new_branch,
-    "amend": scene_amend,
-    "stash-drop": scene_stash_drop,
-    "not-a-repo": scene_not_a_repo,
-    "zoom": scene_zoom,
-    "maximized": scene_maximized,
-    "help": scene_help,
     "palette": scene_palette,
-    "palette-themes": scene_palette_themes,
-    "palette-shortcuts": scene_palette_shortcuts,
-    "palette-settings": scene_palette_settings,
 }
+
+
+def attempt(scene, *args, **kwargs):
+    """Run a scene, trying again when a window could not be captured."""
+    for n in range(1, 4):
+        try:
+            return scene(*args, **kwargs)
+        except CaptureError as e:
+            print(f"  attempt {n} failed: {e}")
+            for v in list(OPEN_VIEWERS):
+                v.close()
+    sys.exit("giving up: the window could not be captured three times")
 
 
 def main():
@@ -736,10 +662,13 @@ def main():
     ap.add_argument("--out", default=os.path.join(ROOT, "docs", "screenshots"))
     ap.add_argument("--only", help="comma-separated scene names (default: all, or 'none' for only the themes); one of: " + ", ".join(SCENES))
     ap.add_argument("--themes", help="comma-separated theme names, or 'all' (default: all unless --only is given)")
-    ap.add_argument("--size", type=int, default=15, help="font size in pixels")
-    ap.add_argument("--font", help="monospace font file to use instead of the default")
+    ap.add_argument("--font-size", type=int, default=14, help="Ghostty font size in points")
+    ap.add_argument("--font-family", help="font family for Ghostty (default: its built-in JetBrains Mono)")
+    ap.add_argument("--ghostty-theme", default="One Half Dark", help="Ghostty colour theme for the terminal's own 16 colours")
     args = ap.parse_args()
 
+    if not os.path.isdir(GHOSTTY_APP):
+        sys.exit(f"{GHOSTTY_APP} not found: the pictures are drawn by Ghostty")
     if not os.path.exists(args.binary):
         sys.exit(f"{args.binary} not found: run `bash build.sh release` first")
 
@@ -754,14 +683,14 @@ def main():
             if name not in SCENES:
                 sys.exit(f"unknown scene {name!r}; choose from: {', '.join(SCENES)}")
             print(f"scene {name}:")
-            SCENES[name](ctx)
+            attempt(SCENES[name], ctx)
 
         want = args.themes if args.themes else ("all" if not args.only else "")
         if want:
             names = all_themes(args.binary) if want == "all" else want.split(",")
             print(f"themes ({len(names)}):")
             for t in names:
-                scene_overview(ctx, t, name=f"themes/{t}")
+                attempt(scene_overview, ctx, t, name=f"themes/{t}")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 

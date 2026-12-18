@@ -8,7 +8,7 @@ import "../tui"
 
 @(private = "file")
 stash_state :: proc() -> App_State {
-	state := app_init()
+	state := new_test_state()
 	state.repo = .Ready
 	state.repo_dir = strings.clone("/nonexistent-gitgud-test")
 	view_set_source(&state.views[.Stashes], git.stash_parse(strings.clone(
@@ -87,7 +87,7 @@ test_stash_keys_only_in_the_stash_pane :: proc(t: ^testing.T) {
 	testing.expect(t, action_available(&state, .Stash_Drop))
 
 	// With no stashes nothing happens.
-	empty := app_init()
+	empty := new_test_state()
 	defer app_destroy(&empty)
 	empty.repo = .Ready
 	set_focus(&empty, .Stash)
@@ -98,7 +98,7 @@ test_stash_keys_only_in_the_stash_pane :: proc(t: ^testing.T) {
 @(test)
 test_stash_result_handling :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
-	state := app_init()
+	state := new_test_state()
 	defer app_destroy(&state)
 	state.mutating = .Stash
 	append(&state.activity, Activity{.Stash, .Stashes})

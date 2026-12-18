@@ -29,7 +29,7 @@ Frame :: struct {
 
 // render draws the whole UI for `state` into `buf` in two phases:
 // compute geometry/state first (no buffer writes), then paint back-to-front.
-render :: proc(state: ^App_State, buf: ^tui.Buffer) {
+app_render :: proc(state: ^App_State, buf: ^tui.Buffer) {
 	prof.scope(#procedure)
 	compute_frame(state, buf.area)
 	render_frame(state, buf)
@@ -240,6 +240,7 @@ paint_refs_title :: proc(state: ^App_State, buf: ^tui.Buffer) {
 render_frame :: proc(state: ^App_State, buf: ^tui.Buffer) {
 	f := &state.frame
 	tui.block_render(f.outer_block, buf, f.area)
+	paint_title_activity(state, buf)
 	for p in Panel {
 		if p == .Detail { continue }
 		paint_list(state, buf, pane_view_id(state, p), f.blocks[p], f.rects[p], f.inners[p])
@@ -310,20 +311,34 @@ paint_detail :: proc(state: ^App_State, buf: ^tui.Buffer) {
 	tui.scrollbar_render(scrollbar, f.sb_state, buf, f.rects[.Detail])
 }
 
+// paint_title_activity writes what the app is busy with ("⟳ Pushing…") into the top
+// border, at its right end: a fixed spot that does not move with the branch name.
+// It is dropped when the border has no room left after the title.
+@(private = "file")
+paint_title_activity :: proc(state: ^App_State, buf: ^tui.Buffer) {
+	label := activity_label(state)
+	if label == "" { return }
+	f := &state.frame
+	title_end := int(f.area.x) + 2 + tui.string_width(f.outer_block.title)
+	last := int(f.area.x) + int(f.area.width) - 2 // the last column before the corner
+	w := tui.string_width(label)
+	x := last - w // the label ends one column before `last`, which keeps a space before the corner
+	if x - 1 <= title_end + 1 { return } // not even a gap of dashes after the title
+	tui.buffer_set_string(buf, u16(x - 1), f.area.y, " ", S.border)
+	tui.buffer_set_string(buf, u16(x), f.area.y, label, S.activity)
+	tui.buffer_set_string(buf, u16(x + w), f.area.y, " ", S.border)
+}
+
 @(private = "file")
 paint_status_bar :: proc(state: ^App_State, area: tui.Rect, buf: ^tui.Buffer) {
 	if tui.rect_is_empty(area) { return }
 	tui.buffer_fill(buf, area, ' ', S.status)
 
-	// Right side: what the app is busy with (or else the last result), then the version.
+	// Right side: the last result, then the version. (What is running is in the title bar.)
 	version := fmt.tprintf(" %s ", version_label())
 	version_w := tui.string_width(version)
-	msg, msg_style := "", S.status
-	if label := activity_label(state); label != "" {
-		msg, msg_style = fmt.tprintf(" %s ", label), S.activity
-	} else if state.status != "" {
-		msg = fmt.tprintf(" %s ", state.status)
-	}
+	msg := fmt.tprintf(" %s ", state.status) if state.status != "" else ""
+	msg_style := S.status
 
 	// The message may take up to half the bar, leaving the left half for hints.
 	room := max(int(area.width) / 2 - version_w, 0)

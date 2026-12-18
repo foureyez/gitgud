@@ -48,7 +48,8 @@ and restart. Quit with `q` (or `Ctrl+C`). Press `?` at any time for the list of 
 | **Diff** | `Enter` | Always on the right: the change, commit or stash selected in the focused list. |
 
 The focused pane has a thick border. The bottom bar shows only keys that do something right now, then,
-on the right, what gitgud is busy with and its version. gitgud never blocks: every git command runs
+on the right, the result of your last action and the version. While something runs, the right end of the top
+border shows it (`⟳ Pushing…`). gitgud never blocks: every git command runs
 in the background, so you can keep moving while a push or a slow `status` runs.
 
 ## Your first commit

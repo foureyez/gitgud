@@ -30,12 +30,13 @@ Winsize :: struct {
 
 SIGWINCH :: posix.Signal(28) // same value on Linux, macOS and the BSDs; not in core:sys/posix
 
-saved_termios: posix.termios
+_TtyHandle :: posix.termios
 
 _enable_raw_mode :: proc() {
-	posix.tcgetattr(posix.STDIN_FILENO, &saved_termios)
-	raw := saved_termios
+	posix.tcgetattr(posix.STDIN_FILENO, &tty.handle)
+	tty.raw = true
 
+	raw := tty.handle
 	raw.c_lflag -= {.ECHO, .ICANON, .ISIG, .IEXTEN}
 	raw.c_iflag -= {.IXON, .ICRNL, .BRKINT, .INPCK, .ISTRIP}
 	raw.c_oflag -= {.OPOST}
@@ -48,7 +49,7 @@ _enable_raw_mode :: proc() {
 }
 
 _disable_raw_mode :: proc() {
-	posix.tcsetattr(posix.STDIN_FILENO, .TCSANOW, &saved_termios)
+	posix.tcsetattr(posix.STDIN_FILENO, .TCSANOW, &tty.handle)
 }
 
 _terminal_size :: proc() -> (width, height: u16) {

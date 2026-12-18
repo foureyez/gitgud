@@ -4,3 +4,4 @@
 /gitgud.exe
 *.pdb
 *.dSYM/
+/tools/__pycache__

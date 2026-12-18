@@ -7,7 +7,7 @@ import "../tui"
 
 @(private = "file")
 failed_state :: proc(err: string) -> App_State {
-	state := app_init()
+	state := new_test_state()
 	res := new(Result)
 	res.kind, res.err = .Root, strings.clone(err)
 	append(&state.activity, Activity{.Root, .Status})
@@ -26,7 +26,7 @@ test_not_a_repository_is_explained :: proc(t: ^testing.T) {
 	// The Status pane says what is wrong and which keys help; it no longer claims to be loading.
 	buf := tui.buffer_new(tui.Rect{0, 0, 100, 30})
 	defer tui.buffer_free(&buf)
-	render(&state, &buf)
+	app_render(&state, &buf)
 	text := screen_text(&buf)
 	testing.expect(t, strings.contains(text, "Not a git repository"), text)
 	testing.expect(t, strings.contains(text, "create one here (git init)"))
@@ -68,7 +68,7 @@ test_missing_git_is_explained :: proc(t: ^testing.T) {
 
 	buf := tui.buffer_new(tui.Rect{0, 0, 110, 30})
 	defer tui.buffer_free(&buf)
-	render(&state, &buf)
+	app_render(&state, &buf)
 	text := screen_text(&buf)
 	testing.expect(t, strings.contains(text, "git was not found"), text)
 	testing.expect(t, strings.contains(text, "PATH"))
@@ -77,7 +77,7 @@ test_missing_git_is_explained :: proc(t: ^testing.T) {
 	// Any other failure shows git's own words.
 	other := failed_state("fatal: detected dubious ownership in repository at '/x'")
 	defer app_destroy(&other)
-	render(&other, &buf)
+	app_render(&other, &buf)
 	text = screen_text(&buf)
 	testing.expect(t, strings.contains(text, "Cannot open the repository"))
 	testing.expect(t, strings.contains(text, "dubious ownership"))
@@ -86,7 +86,7 @@ test_missing_git_is_explained :: proc(t: ^testing.T) {
 @(test)
 test_init_is_only_offered_without_a_repository :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
-	state := app_init()
+	state := new_test_state()
 	defer app_destroy(&state)
 	for repo in ([]Repo_State{.Unresolved, .Resolving, .Ready}) {
 		state.repo = repo

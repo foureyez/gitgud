@@ -131,7 +131,7 @@ test_keymap_overrides :: proc(t: ^testing.T) {
 @(test)
 test_commit_form_keys :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
-	state := app_init()
+	state := new_test_state()
 	defer app_destroy(&state)
 	state.modal = Modal{kind = .Commit, title = " Commit "}
 	state.modal.form.body.multiline = true
@@ -191,7 +191,7 @@ sample_refs :: proc() -> git.Ref_List {
 @(test)
 test_jump_to_panes :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
-	state := app_init()
+	state := new_test_state()
 	defer app_destroy(&state)
 	testing.expect_value(t, state.focus, Panel.Status)
 	for c in ([]struct{ a: Action, want: Panel }{
@@ -214,7 +214,7 @@ test_jump_to_panes :: proc(t: ^testing.T) {
 @(test)
 test_pane_cycling :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
-	state := app_init()
+	state := new_test_state()
 	defer app_destroy(&state)
 
 	// Tab walks the four lists top to bottom and wraps; it never lands on the diff.
@@ -240,7 +240,7 @@ test_pane_cycling :: proc(t: ^testing.T) {
 @(test)
 test_focus_in_out :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
-	state := app_init()
+	state := new_test_state()
 	defer app_destroy(&state)
 
 	// Status / Stash / Commits: Enter goes to the diff, Esc returns.
@@ -278,7 +278,7 @@ test_focus_in_out :: proc(t: ^testing.T) {
 @(test)
 test_zoom :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
-	state := app_init()
+	state := new_test_state()
 	defer app_destroy(&state)
 	set_focus(&state, .Stash)
 	apply_action(&state, .Zoom)
@@ -304,12 +304,12 @@ test_zoom :: proc(t: ^testing.T) {
 @(test)
 test_global_actions :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
-	state := app_init()
+	state := new_test_state()
 	defer app_destroy(&state)
 	state.views[.Status].tree = true
 
 	// These work from every pane (and from the diff): nothing about them depends on focus.
-	global := []Action{.Commit, .Stage_All, .Push, .Pull, .Sub_Prev, .Sub_Next, .Stage, .Checkout, .Fold, .Unfold, .Refresh, .Zoom, .Maximize, .Help, .Quit}
+	global := []Action{.Commit, .Stage_All, .Push, .Pull, .Stage, .Checkout, .Fold, .Unfold, .Refresh, .Zoom, .Maximize, .Help, .Quit}
 	for focus in ([]Panel{.Status, .Branches, .Commits, .Stash, .Detail}) {
 		set_focus(&state, focus)
 		for a in global {
@@ -342,30 +342,31 @@ test_global_actions :: proc(t: ^testing.T) {
 }
 
 @(test)
-test_refs_tabs_from_any_pane :: proc(t: ^testing.T) {
+test_refs_tabs_only_when_focused :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
-	state := app_init()
+	state := new_test_state()
 	defer app_destroy(&state)
 
-	// [ and ] switch the Branches pane's tab without moving focus there.
-	set_focus(&state, .Status)
-	testing.expect_value(t, ref_view_id(&state), View_Id.Local)
+	// [ and ] are the Branches pane's own keys; other panes ignore them.
+	panes := [?]Panel{.Status, .Commits, .Stash, .Detail}
+	for p in panes {
+		set_focus(&state, p)
+		apply_action(&state, .Sub_Next)
+		testing.expect_value(t, ref_view_id(&state), View_Id.Local)
+		apply_action(&state, .Sub_Prev)
+		testing.expect_value(t, ref_view_id(&state), View_Id.Local)
+	}
+	set_focus(&state, .Branches)
 	apply_action(&state, .Sub_Next)
 	testing.expect_value(t, ref_view_id(&state), View_Id.Remote)
-	testing.expect_value(t, state.focus, Panel.Status)
-	set_focus(&state, .Stash)
 	apply_action(&state, .Sub_Next)
 	testing.expect_value(t, ref_view_id(&state), View_Id.Tags)
 	apply_action(&state, .Sub_Next) // wraps
 	testing.expect_value(t, ref_view_id(&state), View_Id.Local)
 	apply_action(&state, .Sub_Prev) // wraps backwards
 	testing.expect_value(t, ref_view_id(&state), View_Id.Tags)
-	set_focus(&state, .Commits)
-	apply_action(&state, .Sub_Prev)
-	testing.expect_value(t, ref_view_id(&state), View_Id.Remote)
-	testing.expect_value(t, state.focus, Panel.Commits)
-	// The pane shows the new tab whether or not it has focus.
-	testing.expect_value(t, pane_view_id(&state, .Branches), View_Id.Remote)
+	testing.expect_value(t, state.focus, Panel.Branches)
+	testing.expect_value(t, pane_view_id(&state, .Branches), View_Id.Tags)
 
 	// Before a repository is open the git actions are harmless no-ops from any pane.
 	for focus in ([]Panel{.Status, .Branches, .Commits, .Stash, .Detail}) {
@@ -379,7 +380,7 @@ test_refs_tabs_from_any_pane :: proc(t: ^testing.T) {
 @(test)
 test_fold_unfold_keys :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
-	state := app_init()
+	state := new_test_state()
 	defer app_destroy(&state)
 	status := &state.views[.Status]
 	status.tree = true
@@ -434,14 +435,14 @@ test_stage_all_decision :: proc(t: ^testing.T) {
 @(test)
 test_layout_geometry :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
-	state := app_init()
+	state := new_test_state()
 	defer app_destroy(&state)
 	buf := tui.buffer_new(tui.Rect{0, 0, 100, 40})
 	defer tui.buffer_free(&buf)
 	lists := []Panel{.Status, .Branches, .Commits, .Stash}
 
 	// Four lists stack top to bottom with no gaps; the diff fills the right.
-	render(&state, &buf)
+	app_render(&state, &buf)
 	f := &state.frame
 	for p in lists { testing.expect(t, f.rects[p].width == f.rects[.Status].width) }
 	testing.expect_value(t, f.rects[.Branches].y, f.rects[.Status].y + f.rects[.Status].height)
@@ -452,7 +453,7 @@ test_layout_geometry :: proc(t: ^testing.T) {
 
 	// Focus never changes the size of Status, Branches or Commits; Stash is one line.
 	set_focus(&state, .Status)
-	render(&state, &buf)
+	app_render(&state, &buf)
 	heights: [Panel]u16
 	for p in lists { heights[p] = f.rects[p].height }
 	testing.expect_value(t, int(heights[.Stash]), STASH_COLLAPSED)
@@ -460,13 +461,13 @@ test_layout_geometry :: proc(t: ^testing.T) {
 	for focus in ([]Panel{.Branches, .Commits, .Detail}) {
 		set_focus(&state, focus if focus != .Detail else .Commits)
 		if focus == .Detail { apply_action(&state, .Focus_In) }
-		render(&state, &buf)
+		app_render(&state, &buf)
 		for p in lists { testing.expect_value(t, f.rects[p].height, heights[p]) }
 	}
 
 	// Focusing Stash expands it and the other three give the rows back; nothing else changes.
 	set_focus(&state, .Stash)
-	render(&state, &buf)
+	app_render(&state, &buf)
 	testing.expect(t, f.rects[.Stash].height > STASH_COLLAPSED)
 	total := 0
 	for p in lists { total += int(f.rects[p].height) }
@@ -478,13 +479,13 @@ test_layout_geometry :: proc(t: ^testing.T) {
 	// left_width is honoured.
 	set_focus(&state, .Status)
 	state.cfg.left_width = 60
-	render(&state, &buf)
+	app_render(&state, &buf)
 	testing.expect(t, f.rects[.Status].width >= 58 && f.rects[.Status].width <= 60)
 	state.cfg.left_width = 38
 
 	// Zoom hands the whole content area to the diff.
 	apply_action(&state, .Zoom)
-	render(&state, &buf)
+	app_render(&state, &buf)
 	testing.expect(t, tui.rect_is_empty(f.rects[.Status]) && tui.rect_is_empty(f.rects[.Stash]))
 	testing.expect_value(t, f.rects[.Detail].width, 98)
 	apply_action(&state, .Zoom)
@@ -492,20 +493,20 @@ test_layout_geometry :: proc(t: ^testing.T) {
 	// A tiny terminal still lays out without panicking.
 	small := tui.buffer_new(tui.Rect{0, 0, 40, 12})
 	defer tui.buffer_free(&small)
-	render(&state, &small)
+	app_render(&state, &small)
 	testing.expect(t, f.rects[.Status].height >= 1)
 }
 
 @(test)
 test_maximize :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
-	state := app_init()
+	state := new_test_state()
 	defer app_destroy(&state)
 	buf := tui.buffer_new(tui.Rect{0, 0, 100, 40})
 	defer tui.buffer_free(&buf)
 	lists := []Panel{.Status, .Branches, .Commits, .Stash}
 
-	render(&state, &buf)
+	app_render(&state, &buf)
 	normal_width := state.frame.rects[.Status].width
 	column_height := int(state.frame.rects[.Detail].height)
 
@@ -513,7 +514,7 @@ test_maximize :: proc(t: ^testing.T) {
 	set_focus(&state, .Branches)
 	apply_action(&state, .Maximize)
 	testing.expect(t, state.maximized)
-	render(&state, &buf)
+	app_render(&state, &buf)
 	f := &state.frame
 	testing.expect_value(t, int(f.rects[.Branches].height), column_height)
 	testing.expect_value(t, f.rects[.Branches].width, normal_width)
@@ -524,23 +525,23 @@ test_maximize :: proc(t: ^testing.T) {
 	// Tab and the number keys switch which list is maximized; the mode stays on.
 	for want in ([]Panel{.Commits, .Stash, .Status, .Branches}) {
 		apply_action(&state, .Pane_Next)
-		render(&state, &buf)
+		app_render(&state, &buf)
 		testing.expect(t, state.maximized)
 		testing.expect_value(t, int(f.rects[want].height), column_height)
 		for p in lists { if p != want { testing.expect(t, tui.rect_is_empty(f.rects[p])) } }
 	}
 	apply_action(&state, .Pane_Prev)
 	apply_action(&state, .Pane_3)
-	render(&state, &buf)
+	app_render(&state, &buf)
 	testing.expect_value(t, state.focus, Panel.Commits)
 	testing.expect_value(t, int(f.rects[.Commits].height), column_height)
 	apply_action(&state, .Pane_4)
-	render(&state, &buf)
+	app_render(&state, &buf)
 	testing.expect_value(t, int(f.rects[.Stash].height), column_height) // a maximized Stash shows all of its rows
 
 	// The diff keeps showing the maximized list's selection, also while it has focus.
 	apply_action(&state, .Focus_In)
-	render(&state, &buf)
+	app_render(&state, &buf)
 	testing.expect_value(t, state.focus, Panel.Detail)
 	testing.expect_value(t, int(f.rects[.Stash].height), column_height)
 	apply_action(&state, .Focus_Out) // back to the list; still maximized
@@ -549,10 +550,10 @@ test_maximize :: proc(t: ^testing.T) {
 	// Esc on a list leaves maximize mode, and "." toggles it as well.
 	apply_action(&state, .Focus_Out)
 	testing.expect(t, !state.maximized)
-	render(&state, &buf)
+	app_render(&state, &buf)
 	testing.expect(t, f.rects[.Stash].height > STASH_COLLAPSED) // Stash is still focused, so it is expanded
 	set_focus(&state, .Status)
-	render(&state, &buf)
+	app_render(&state, &buf)
 	testing.expect_value(t, int(f.rects[.Stash].height), STASH_COLLAPSED)
 	apply_action(&state, .Maximize)
 	apply_action(&state, .Maximize)
@@ -561,10 +562,10 @@ test_maximize :: proc(t: ^testing.T) {
 	// Zoom and maximize are independent: leaving zoom returns to the maximized layout.
 	apply_action(&state, .Maximize)
 	apply_action(&state, .Zoom)
-	render(&state, &buf)
+	app_render(&state, &buf)
 	testing.expect(t, tui.rect_is_empty(f.rects[.Stash]))
 	apply_action(&state, .Zoom)
-	render(&state, &buf)
+	app_render(&state, &buf)
 	testing.expect(t, state.maximized)
 	testing.expect_value(t, int(f.rects[state.focus].height), column_height)
 }

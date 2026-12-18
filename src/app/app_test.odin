@@ -10,6 +10,14 @@ import "core:testing"
 import "../git"
 import "../tui"
 
+// new_test_state is an App_State with the built-in default settings, like a start
+// without a config file. It owns its Config: free both with app_destroy.
+new_test_state :: proc() -> App_State {
+	cfg := new(Config)
+	cfg^ = config_default()
+	return app_init(cfg)
+}
+
 @(test)
 test_view_keeps_selection_across_reload :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
@@ -237,7 +245,7 @@ test_job_clone_copies_extra_paths :: proc(t: ^testing.T) {
 @(test)
 test_one_repo_mutation_at_a_time :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
-	state := app_init()
+	state := new_test_state()
 	defer app_destroy(&state)
 	state.repo = .Ready
 	state.repo_dir = strings.clone("/nonexistent-gitgud-test")
@@ -293,7 +301,7 @@ test_shutdown_waits_for_workers_and_frees_results :: proc(t: ^testing.T) {
 	state: App_State
 	{
 		context.allocator = mem.tracking_allocator(&track)
-		state = app_init()
+		state = new_test_state()
 		for _ in 0 ..< 12 {
 			append(&state.activity, Activity{.None, .Status})
 			spawn(Job{kind = .None, key = "k", dir = "d"}) // a worker that builds a Result and posts it
@@ -316,7 +324,7 @@ test_commits_page_in_as_you_scroll :: proc(t: ^testing.T) {
 		for i in 0 ..< n { fmt.sbprintf(&sb, "h%d\x1fAda\x1f1700000000\x1f\x1fsubject %d\x00", i, i) }
 		return git.log_parse(strings.clone(strings.to_string(sb)))
 	}
-	state := app_init()
+	state := new_test_state()
 	defer app_destroy(&state)
 	state.repo = .Ready
 	v := &state.views[.Commits]
@@ -372,7 +380,7 @@ test_printable_shows_control_characters :: proc(t: ^testing.T) {
 	testing.expect_value(t, printable("c1\u009bcsi", alloc), "c1\uFFFDcsi")
 
 	// Rows built from such names are safe and readable.
-	state := app_init()
+	state := new_test_state()
 	defer app_destroy(&state)
 	state.views[.Status].tree = false
 	view_set_source(&state.views[.Status], git.status_parse(strings.clone("? new\nline.txt\x00? esc\x1b[2Jname\x00")))
@@ -384,7 +392,7 @@ test_printable_shows_control_characters :: proc(t: ^testing.T) {
 @(test)
 test_detached_head_title_has_the_hash :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
-	state := app_init()
+	state := new_test_state()
 	defer app_destroy(&state)
 	st := git.status_parse(strings.clone("# branch.oid 0123456789abcdef0123456789abcdef01234567\x00# branch.head (detached)\x00"))
 	defer git.status_free(&st)
@@ -400,4 +408,30 @@ test_detached_head_title_has_the_hash :: proc(t: ^testing.T) {
 	defer git.status_free(&unborn)
 	set_title(&state, unborn)
 	testing.expect_value(t, state.title, " gitgud  main ")
+}
+
+// What the app is busy with shows at the right end of the top border, and not in the bottom bar.
+@(test)
+test_activity_shows_in_the_title_bar :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	state := new_test_state()
+	defer app_destroy(&state)
+	state.title = strings.clone(" gitgud  main ↑1 ")
+	append(&state.activity, Activity{.Push, .Status})
+	buf := tui.buffer_new(tui.Rect{0, 0, 100, 30})
+	defer tui.buffer_free(&buf)
+	app_render(&state, &buf)
+
+	rows := strings.split_lines(screen_text(&buf), context.temp_allocator)
+	testing.expect(t, strings.contains(rows[0], "gitgud  main ↑1 "), rows[0])
+	testing.expect(t, strings.contains(rows[0], "─ ⟳ Pushing… ╮"), rows[0])
+	testing.expect(t, !strings.contains(rows[len(rows) - 2], "Pushing"), "the bottom bar no longer shows it")
+
+	// A border too narrow for the label keeps its title and drops the label.
+	narrow := tui.buffer_new(tui.Rect{0, 0, 30, 20})
+	defer tui.buffer_free(&narrow)
+	app_render(&state, &narrow)
+	top := strings.split_lines(screen_text(&narrow), context.temp_allocator)[0]
+	testing.expect(t, strings.contains(top, "gitgud  main"), top)
+	testing.expect(t, !strings.contains(top, "Pushing"), top)
 }

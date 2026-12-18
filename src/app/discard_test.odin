@@ -20,7 +20,7 @@ discard_status :: proc() -> git.Status {
 
 @(private = "file")
 discard_state :: proc(tree: bool) -> App_State {
-	state := app_init()
+	state := new_test_state()
 	state.repo = .Ready
 	state.repo_dir = strings.clone("/nonexistent-gitgud-test")
 	state.views[.Status].tree = tree
@@ -173,7 +173,7 @@ test_discard_only_in_the_status_pane :: proc(t: ^testing.T) {
 @(test)
 test_discard_failure_is_reported :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
-	state := app_init()
+	state := new_test_state()
 	defer app_destroy(&state)
 	state.mutating = .Discard
 	append(&state.activity, Activity{.Discard, .Status})

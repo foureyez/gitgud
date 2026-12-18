@@ -96,21 +96,21 @@ test_render_uses_depth_and_base :: proc(t: ^testing.T) {
 	defer terminal_free(&term)
 
 	buffer_set(&term.current, 0, 0, 'x', Style{fg = RGB{10, 20, 30}, bg = .Red})
-	frame := terminal_render(&term)
+	frame := _terminal_render(&term)
 	testing.expect(t, strings.contains(frame, "38;2;10;20;30"), frame)
 	testing.expect(t, strings.contains(frame, "41"), frame)
 
 	// 256 colours: same cell, indexed colour.
 	terminal_set_color_depth(&term, .Ansi256)
 	buffer_set(&term.current, 0, 0, 'x', Style{fg = RGB{10, 20, 30}, bg = .Red})
-	frame = terminal_render(&term)
+	frame = _terminal_render(&term)
 	testing.expect(t, strings.contains(frame, "38;5;"), frame)
 	testing.expect(t, !strings.contains(frame, "38;2;"), frame)
 
 	// 16 colours.
 	terminal_set_color_depth(&term, .Ansi16)
 	buffer_set(&term.current, 0, 0, 'x', Style{fg = RGB{10, 20, 30}})
-	frame = terminal_render(&term)
+	frame = _terminal_render(&term)
 	testing.expect(t, !strings.contains(frame, "38;"), frame)
 	testing.expect(t, strings.contains(frame, ";30;"), frame) // near black -> palette black
 
@@ -119,7 +119,7 @@ test_render_uses_depth_and_base :: proc(t: ^testing.T) {
 	terminal_set_color_depth(&term, .True_Color)
 	terminal_set_base(&term, Style{fg = RGB{1, 2, 3}, bg = RGB{4, 5, 6}})
 	buffer_set(&term.current, 1, 0, 'y', Style{fg = .Green})
-	frame = terminal_render(&term)
+	frame = _terminal_render(&term)
 	testing.expect(t, strings.contains(frame, "38;2;1;2;3;48;2;4;5;6"), frame) // blank cells: base colours
 	testing.expect(t, strings.contains(frame, "32;48;2;4;5;6"), frame) // 'y': own fg, base bg
 	cells := strings.count(frame, "\x1b[0")
@@ -127,7 +127,7 @@ test_render_uses_depth_and_base :: proc(t: ^testing.T) {
 
 	// Setting the base again repaints everything, even unchanged cells.
 	terminal_set_base(&term, Style{bg = RGB{9, 9, 9}})
-	frame = terminal_render(&term)
+	frame = _terminal_render(&term)
 	testing.expect(t, strings.contains(frame, "48;2;9;9;9"), frame)
 	testing.expect_value(t, strings.count(frame, "\x1b[1;"), 1) // one cursor jump, then a run of 4 cells
 }

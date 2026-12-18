@@ -301,9 +301,10 @@ two of them. The form is a `Modal` of kind `.Commit` that handles raw keys itsel
 waits for the first (`remote_busy`).
 
 **Activity label.** Every background job is started with `run_job`, which records an
-`Activity{kind, view}`; `handle_custom` removes it when the result arrives. The status bar
-(`activity_label`) shows the highest-priority running job (user actions beat loads) plus
-`+N` for the rest, followed by the version (`GITGUD_VERSION`, injected by `release.yml`).
+`Activity{kind, view}`; `handle_custom` removes it when the result arrives. The top border
+(`paint_title_activity`, from `activity_label`) shows the highest-priority running job (user actions
+beat loads) plus `+N` for the rest, at its right end; the status bar shows the last result and
+the version (`GITGUD_VERSION`, injected by `release.yml`).
 
 **Navigation model.** `1`–`4` jump to a list pane; `Tab` / `Shift+Tab` (`pane_next` /
 `pane_prev`) step through the four lists and never land on the diff. `Enter` (`focus_in`) moves

@@ -20,9 +20,9 @@ if "%MODE%"=="debug"   set FLAGS=-debug
 if "%MODE%"=="release" set FLAGS=-o:speed
 if "%MODE%"=="profile" set FLAGS=-o:speed -debug -define:PROFILE=true -define:PROFILE_FILE="%OUT_DIR%\gitgud.spall"
 if "%MODE%"=="bench" (
-    set FLAGS=-o:speed -debug -define:PROFILE_FILE="%OUT_DIR%\bench.spall"
-    set PKG=%ROOT%src\bench
-    set NAME=bench
+	set FLAGS=-o:speed -debug -define:PROFILE_FILE="%OUT_DIR%\bench.spall"
+	set PKG=%ROOT%src\bench
+	set NAME=bench
 )
 rem GITGUD_VERSION (e.g. a release tag) is shown in the status bar; unset = development version.
 if not "%GITGUD_VERSION%"=="" set FLAGS=%FLAGS% -define:GITGUD_VERSION=%GITGUD_VERSION%

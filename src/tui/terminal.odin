@@ -7,13 +7,19 @@ import "core:strings"
 
 import "../prof"
 
-// Platform backends (terminal_posix.odin / terminal_windows.odin) provide:
-//   _enable_raw_mode()   – save the current mode, switch to raw input + VT output
-//   _disable_raw_mode()  – restore the saved mode
-//   _terminal_size()     – window size in cells (0, 0 if unknown)
-//   _read_input(buf, ms) – wait up to ms (-1 = forever) for input or a wake-up
-//   _wake_init/_wake_destroy/_wake – doorbell that interrupts _read_input
-//   _suspend()           – stop the process until continued (no-op on Windows)
+// Alternate screen, hidden cursor, mouse (press/drag/SGR) and bracketed paste.
+@(private)
+ENTER_SEQ :: "\x1b[?1049h\x1b[?25l\x1b[2J\x1b[?1000h\x1b[?1002h\x1b[?1006h\x1b[?2004h\x1b[?1004h"
+@(private)
+LEAVE_SEQ :: "\x1b[0m\x1b[?1004l\x1b[?2004l\x1b[?1006l\x1b[?1002l\x1b[?1000l\x1b[?25h\x1b[?1049l"
+
+@(private)
+PASTE_START :: "\x1b[200~"
+@(private)
+PASTE_END :: "\x1b[201~"
+
+@(private)
+tty: TtyState
 
 Terminal :: struct {
 	current:   Buffer,
@@ -28,19 +34,27 @@ Terminal :: struct {
 }
 
 @(private)
-raw_enabled: bool
+TtyState :: struct {
+	raw:    bool, 
+	handle: _TtyHandle, 
+}
 
-// Alternate screen, hidden cursor, mouse (press/drag/SGR) and bracketed paste.
-@(private)
-ENTER_SEQ :: "\x1b[?1049h\x1b[?25l\x1b[2J\x1b[?1000h\x1b[?1002h\x1b[?1006h\x1b[?2004h\x1b[?1004h"
-@(private)
-LEAVE_SEQ :: "\x1b[0m\x1b[?1004l\x1b[?2004l\x1b[?1006l\x1b[?1002l\x1b[?1000l\x1b[?25h\x1b[?1049l"
+@(private, rodata)
+MODIFIER_SGR := [Modifier]int {
+	.Bold      = 1,
+	.Dim       = 2,
+	.Italic    = 3,
+	.Underline = 4,
+	.Blink     = 5,
+	.Reverse   = 7,
+	.Hidden    = 8,
+}
+
 
 // terminal_init switches to raw mode and the alternate screen, and allocates
 // buffers sized to the window. Pair with terminal_destroy.
-init :: proc(allocator := context.allocator) -> Terminal {
+terminal_init :: proc(allocator := context.allocator) -> Terminal {
 	_enable_raw_mode()
-	raw_enabled = true
 	_wake_init()
 	os.write_string(os.stdout, ENTER_SEQ)
 
@@ -74,7 +88,7 @@ terminal_invalidate :: proc(t: ^Terminal) {
 }
 
 // terminal_destroy restores the terminal and releases all buffers.
-destroy :: proc(t: ^Terminal, allocator := context.allocator) {
+terminal_destroy :: proc(t: ^Terminal, allocator := context.allocator) {
 	terminal_restore()
 	_wake_destroy()
 	strings.builder_destroy(&t.paste)
@@ -108,10 +122,10 @@ terminal_free :: proc(t: ^Terminal, allocator := context.allocator) {
 // terminal_restore leaves the alternate screen, shows the cursor and restores
 // the original terminal mode. Safe to call more than once.
 terminal_restore :: proc() {
-	if !raw_enabled {return}
+	if !tty.raw {return}
 	os.write_string(os.stdout, LEAVE_SEQ)
 	_disable_raw_mode()
-	raw_enabled = false
+	tty.raw = false
 	log.debug("terminal restored")
 }
 
@@ -143,23 +157,10 @@ terminal_resize :: proc(t: ^Terminal, allocator := context.allocator) -> bool {
 	return true
 }
 
-@(private, rodata)
-MODIFIER_SGR := [Modifier]int {
-	.Bold      = 1,
-	.Dim       = 2,
-	.Italic    = 3,
-	.Underline = 4,
-	.Blink     = 5,
-	.Reverse   = 7,
-	.Hidden    = 8,
-}
 
-// terminal_flush writes the cells that differ between `current` and `previous`
-// to stdout in one batched write, then swaps the buffers and clears `current`
-// for the next frame.
-flush :: proc(t: ^Terminal) {
+terminal_render :: proc(t: ^Terminal) {
 	prof.scope(#procedure)
-	if frame := terminal_render(t); len(frame) > 0 {
+	if frame := _terminal_render(t); len(frame) > 0 {
 		prof.scope("write stdout")
 		os.write_string(os.stdout, frame)
 	}
@@ -168,7 +169,7 @@ flush :: proc(t: ^Terminal) {
 // terminal_render builds the ANSI output for the changed cells into t.output,
 // swaps the buffers and clears `current`, without writing anything. Returns ""
 // when nothing changed. terminal_flush = terminal_render + one write.
-terminal_render :: proc(t: ^Terminal) -> string {
+_terminal_render :: proc(t: ^Terminal) -> string {
 	prof.scope(#procedure)
 	sb := &t.output
 	strings.builder_reset(sb)
@@ -228,17 +229,12 @@ suspend :: proc(t: ^Terminal) {
 	terminal_restore()
 	_suspend()
 	_enable_raw_mode()
-	raw_enabled = true
+	tty.raw = true
 	os.write_string(os.stdout, ENTER_SEQ)
 	terminal_resize(t)
 	terminal_invalidate(t)
 	log.debug("resumed from suspend")
 }
-
-@(private)
-PASTE_START :: "\x1b[200~"
-@(private)
-PASTE_END :: "\x1b[201~"
 
 // poll_event returns the next event: posted events first (see post_event),
 // then terminal resizes, then input. It waits up to timeout_ms (-1 = until

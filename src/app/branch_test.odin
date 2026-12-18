@@ -8,7 +8,7 @@ import "../tui"
 
 @(private = "file")
 branch_state :: proc() -> App_State {
-	state := app_init()
+	state := new_test_state()
 	state.repo = .Ready
 	state.repo_dir = strings.clone("/nonexistent-gitgud-test")
 	view_set_source(&state.views[.Local], git.refs_parse(strings.clone(
@@ -178,7 +178,7 @@ test_fetch :: proc(t: ^testing.T) {
 	// Results: success is a status message; failure a dialog with git's words. (A state with no
 	// loaded lists, so handling the result does not start real reloads.)
 	app_destroy(&state)
-	state = app_init()
+	state = new_test_state()
 	state.mutating = .Fetch
 	append(&state.activity, Activity{.Fetch, .Status})
 	res := new(Result)

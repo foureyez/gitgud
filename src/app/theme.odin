@@ -79,9 +79,9 @@ theme_base :: proc(t: ^Theme) -> tui.Style {
 	return {fg = t.fg, bg = t.bg}
 }
 
-// theme_apply makes `t` the active theme. Call it before anything is drawn.
-theme_apply :: proc(t: ^Theme) {
+theme_apply :: proc(t: ^Theme, term: ^tui.Terminal = nil) {
 	S = theme_styles(t)
+	tui.terminal_set_base(term, theme_base(t)) 
 }
 
 theme_find :: proc(name: string) -> (index: int, ok: bool) {

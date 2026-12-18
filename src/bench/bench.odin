@@ -7,7 +7,7 @@ set of terminal sizes and diff lengths, and reports per-phase frame times.
 	bash build.sh bench -define:BENCH_FRAMES=200 # fewer frames
 
 Phases per frame:
-	render – app.render: layout + widgets into the back buffer
+	render – app.app_render: layout + widgets into the back buffer
 	diff   – tui.terminal_render: cell diff + ANSI encoding (what terminal_flush
 	         does minus the write syscall)
 */
@@ -80,7 +80,9 @@ run_scenario :: proc(sc: Scenario) -> (stats: Stats) {
 	term := tui.terminal_create(tui.Rect{0, 0, sc.width, sc.height})
 	defer tui.terminal_free(&term)
 
-	state := app.app_init()
+	cfg := new(app.Config)
+	cfg^ = app.config_default()
+	state := app.app_init(cfg)
 	state.focus = .Detail
 	diff_text: string
 	if sc.diff_lines > 0 {
@@ -102,9 +104,9 @@ run_scenario :: proc(sc: Scenario) -> (stats: Stats) {
 		}
 
 		start := time.tick_now()
-		app.render(&state, &term.current)
+		app.app_render(&state, &term.current)
 		mid := time.tick_now()
-		frame := tui.terminal_render(&term)
+		frame := tui._terminal_render(&term)
 		stats.diff[i] = time.tick_since(mid)
 		stats.render[i] = time.tick_diff(start, mid)
 		stats.bytes += len(frame)

@@ -190,7 +190,6 @@ App_State :: struct {
 	// saves them); owned, freed by config_destroy.
 	cfg:           ^Config,
 	theme_dirty:   bool, // cfg.theme changed: the global styles and built rows are updated by settings_flush
-	term_dirty:    bool, // the terminal's colours must be updated (settings_flush)
 	palette:       Palette,
 	config_path:   string, // "" = the user's config file; tests point it at a temporary one
 	cwd:           string, // owned; the folder gitgud was started in
@@ -208,20 +207,11 @@ App_State :: struct {
 	frame:         Frame,
 }
 
-// app_init builds a state around cfg (nil means the built-in defaults; tests and
-// the bench use that). The state owns cfg and frees it in app_destroy. Nothing
-// is loaded until app_tick runs, so tests and the bench never spawn git.
-app_init :: proc(cfg: ^Config = nil) -> App_State {
+app_init :: proc(cfg: ^Config) -> App_State {
 	state := App_State{focus = .Status, detail_from = .Status}
-	if cfg == nil {
-		state.cfg = new(Config)
-		state.cfg^ = config_default()
-	} else {
-		state.cfg = cfg
-	}
+	state.cfg = cfg
 	state.views[.Status].tree = state.cfg.status_tree
-	state.keymap = keymap_build(state.cfg.keys)
-	for w in state.keymap.warnings { log.warnf("config: %s", w) }
+	keymap_reload(&state)
 	return state
 }
 
@@ -303,8 +293,8 @@ set_focus :: proc(state: ^App_State, panel: Panel) {
 }
 
 // action_available says whether an action does anything right now. Almost
-// every shortcut is global (commit, stage all, push, pull, the Branches tabs,
-// fold ...) and works whichever pane has focus; only keys that act on "the
+// every shortcut is global (commit, stage all, push, pull, fold ...) and works
+// whichever pane has focus; only keys that act on "the
 // selection here" or move focus depend on the pane. The hint bar and
 // apply_action both use it, so what is advertised is exactly what works.
 action_available :: proc(state: ^App_State, a: Action) -> bool {
@@ -317,6 +307,7 @@ action_available :: proc(state: ^App_State, a: Action) -> bool {
 	case .Delete: return context_pane(state) == .Status || context_pane(state) == .Stash || context_pane(state) == .Branches
 	case .Activate: return context_pane(state) == .Status || context_pane(state) == .Stash || state.focus == .Branches // "the selection here"
 	case .Focus_In: return state.focus != .Detail
+	case .Sub_Prev, .Sub_Next: return state.focus == .Branches // the Branches pane's own tabs
 	case .Focus_Out: return state.focus == .Detail || state.focus == .Commits || state.maximized || focused_list_filter(state) != ""
 	}
 	return true

@@ -19,7 +19,7 @@ Palette_Fixture :: struct {
 @(private = "file")
 fixture_make :: proc() -> Palette_Fixture {
 	f: Palette_Fixture
-	f.state = app_init()
+	f.state = new_test_state()
 	f.dir, _ = os.make_directory_temp("", "gitgud-palette-*", context.allocator)
 	f.path = fmt.aprintf("%s/config", f.dir)
 	f.state.config_path = f.path
@@ -426,14 +426,14 @@ test_palette_cannot_lock_you_out :: proc(t: ^testing.T) {
 @(test)
 test_help_popup_fits_its_content :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
-	state := app_init()
+	state := new_test_state()
 	defer app_destroy(&state)
 	state.show_help = true
 
 	// On a wide terminal no description is cut off.
 	buf := tui.buffer_new(tui.Rect{0, 0, 150, 50})
 	defer tui.buffer_free(&buf)
-	render(&state, &buf)
+	app_render(&state, &buf)
 	text := screen_text(&buf)
 	for info in KEY_INFO {
 		if info.name == "" { continue }
@@ -442,6 +442,6 @@ test_help_popup_fits_its_content :: proc(t: ^testing.T) {
 	// On a narrow one it shrinks to fit instead of overflowing.
 	narrow := tui.buffer_new(tui.Rect{0, 0, 60, 40})
 	defer tui.buffer_free(&narrow)
-	render(&state, &narrow)
+	app_render(&state, &narrow)
 	testing.expect(t, strings.contains(screen_text(&narrow), "Keybindings"))
 }

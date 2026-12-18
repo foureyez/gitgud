@@ -34,18 +34,16 @@ settings_apply_theme :: proc(state: ^App_State, index: int) {
 	state.theme_dirty = true
 }
 
-// settings_flush applies what the settings procs asked for: a new theme
-// (global styles, the colours baked into list rows and diffs) and the
-// terminal's background / colour depth. The main loop calls it before each frame.
+// settings_flush applies what the settings procs asked for: a new theme (global
+// styles, the terminal's base colours, and the colours baked into list rows and
+// diffs). The main loop calls it before each frame.
 settings_flush :: proc(state: ^App_State, term: ^tui.Terminal) {
 	if state.theme_dirty {
 		state.theme_dirty = false
-		theme_apply(&THEMES[state.cfg.theme])
+		theme_apply(&THEMES[state.cfg.theme], term)
 		style_generation += 1
 		restyle_views(state)
-		state.term_dirty = true
 	}
-	if state.term_dirty && term != nil { terminal_settings(term, state) }
 	if state.pending_osc52 != "" { // a clipboard write for the terminal
 		if term != nil { tui.write_raw(state.pending_osc52) }
 		delete(state.pending_osc52)
@@ -70,14 +68,6 @@ settings_apply_status_view :: proc(state: ^App_State, tree: bool) {
 
 settings_apply_left_width :: proc(state: ^App_State, percent: int) {
 	state.cfg.left_width = clamp(percent, 15, 85)
-}
-
-// terminal_settings pushes the theme's base colours to the terminal. The main
-// loop calls it when state.term_dirty is set. (Colour depth is auto-detected
-// once at init and never changes.)
-terminal_settings :: proc(term: ^tui.Terminal, state: ^App_State) {
-	tui.terminal_set_base(term, theme_base(&THEMES[state.cfg.theme]))
-	state.term_dirty = false
 }
 
 // ── Names used by the palette and the config file ────────────────────────────

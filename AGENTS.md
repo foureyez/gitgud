@@ -76,6 +76,8 @@ bash build.sh bench                                      # perf regression check
 - Don't return state holding slices of stack compound literals (`-vet` warns); use
   package-level data (see `TAB_TITLES`).
 - Autoformat is disabled (`ols.json`: `enable_format: false`); keep the existing style.
+- Indent with tabs (Odin, Python, shell); YAML, JSON and Markdown keep spaces (tabs are
+  invalid in YAML and change Markdown rendering).
 - Build output goes to `build/` (gitignored) — don't commit binaries.
 - Start every background job with `run_job` (not `spawn`) so the status bar can show it.
 - Background work: never touch `App_State` from a worker. Use `app.git_spawn` /

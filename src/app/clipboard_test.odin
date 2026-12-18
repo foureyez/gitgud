@@ -19,7 +19,7 @@ test_osc52_sequence :: proc(t: ^testing.T) {
 @(test)
 test_what_each_pane_copies :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
-	state := app_init()
+	state := new_test_state()
 	defer app_destroy(&state)
 	state.repo = .Ready
 	state.views[.Status].tree = false
@@ -40,7 +40,7 @@ test_what_each_pane_copies :: proc(t: ^testing.T) {
 	}
 
 	// Nothing selected: nothing to copy, nothing started.
-	empty := app_init()
+	empty := new_test_state()
 	defer app_destroy(&empty)
 	empty.repo = .Ready
 	apply_action(&empty, .Copy)
@@ -50,7 +50,7 @@ test_what_each_pane_copies :: proc(t: ^testing.T) {
 @(test)
 test_copy_result_asks_the_terminal_when_no_tool_worked :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
-	state := app_init()
+	state := new_test_state()
 	defer app_destroy(&state)
 
 	// A local tool did it: just the status line.

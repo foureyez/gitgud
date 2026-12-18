@@ -5,17 +5,20 @@ package tui
 import win "core:sys/windows"
 import "core:unicode/utf16"
 
-saved_in_mode, saved_out_mode: win.DWORD
-saved_in_cp, saved_out_cp: win.CODEPAGE
+_TtyHandle :: struct {
+	in_mode, out_mode: win.DWORD,
+	in_cp, out_cp:     win.CODEPAGE,
+}
 
 // Enables VT sequences on both handles so the ANSI renderer and the escape
 // sequence parser in events.odin work unchanged (Windows 10 1809+).
 _enable_raw_mode :: proc() {
 	stdin := win.GetStdHandle(win.STD_INPUT_HANDLE)
 	stdout := win.GetStdHandle(win.STD_OUTPUT_HANDLE)
-	win.GetConsoleMode(stdin, &saved_in_mode)
-	win.GetConsoleMode(stdout, &saved_out_mode)
-	saved_in_cp, saved_out_cp = win.GetConsoleCP(), win.GetConsoleOutputCP()
+	win.GetConsoleMode(stdin, &tty.handle.in_mode)
+	win.GetConsoleMode(stdout, &tty.handle.out_mode)
+	tty.handle.in_cp, tty.handle.out_cp = win.GetConsoleCP(), win.GetConsoleOutputCP()
+	tty.raw = true
 
 	win.SetConsoleMode(stdin, win.ENABLE_VIRTUAL_TERMINAL_INPUT | win.ENABLE_WINDOW_INPUT)
 	win.SetConsoleMode(
@@ -29,10 +32,10 @@ _enable_raw_mode :: proc() {
 }
 
 _disable_raw_mode :: proc() {
-	win.SetConsoleMode(win.GetStdHandle(win.STD_INPUT_HANDLE), saved_in_mode)
-	win.SetConsoleMode(win.GetStdHandle(win.STD_OUTPUT_HANDLE), saved_out_mode)
-	win.SetConsoleCP(saved_in_cp)
-	win.SetConsoleOutputCP(saved_out_cp)
+	win.SetConsoleMode(win.GetStdHandle(win.STD_INPUT_HANDLE), tty.handle.in_mode)
+	win.SetConsoleMode(win.GetStdHandle(win.STD_OUTPUT_HANDLE), tty.handle.out_mode)
+	win.SetConsoleCP(tty.handle.in_cp)
+	win.SetConsoleOutputCP(tty.handle.out_cp)
 }
 
 _terminal_size :: proc() -> (width, height: u16) {

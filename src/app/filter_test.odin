@@ -8,7 +8,7 @@ import "../tui"
 
 @(private = "file")
 filter_state :: proc(tree: bool) -> App_State {
-	state := app_init()
+	state := new_test_state()
 	state.repo = .Ready
 	state.views[.Status].tree = tree
 	view_set_source(&state.views[.Status], git.status_parse(strings.clone(strings.concatenate({
@@ -122,7 +122,7 @@ test_filter_keyboard_flow :: proc(t: ^testing.T) {
 	// The prompt and a marker in the title are drawn.
 	buf := tui.buffer_new(tui.Rect{0, 0, 100, 30})
 	defer tui.buffer_free(&buf)
-	render(&state, &buf)
+	app_render(&state, &buf)
 	text := screen_text(&buf)
 	testing.expect(t, strings.contains(text, "/tasks"), "the prompt shows what is typed")
 	testing.expect(t, strings.contains(text, "1 Status · /tasks"), "the title marks the filtered list")

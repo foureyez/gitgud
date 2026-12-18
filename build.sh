@@ -16,18 +16,18 @@ OUT_DIR="${ROOT}/build"
 
 MODE="debug"
 case "${1:-}" in
-    debug|release|profile|bench) MODE="$1"; shift ;;
+	debug|release|profile|bench) MODE="$1"; shift ;;
 esac
 
 PKG="${ROOT}/src"
 NAME="gitgud"
 case "$MODE" in
-    debug)   FLAGS=(-debug) ;;
-    release) FLAGS=(-o:speed) ;;
-    profile) FLAGS=(-o:speed -debug -define:PROFILE=true -define:PROFILE_FILE="${OUT_DIR}/gitgud.spall") ;;
-    bench)   FLAGS=(-o:speed -debug -define:PROFILE_FILE="${OUT_DIR}/bench.spall")
-             PKG="${ROOT}/src/bench"
-             NAME="bench" ;;
+	debug)   FLAGS=(-debug) ;;
+	release) FLAGS=(-o:speed) ;;
+	profile) FLAGS=(-o:speed -debug -define:PROFILE=true -define:PROFILE_FILE="${OUT_DIR}/gitgud.spall") ;;
+	bench)   FLAGS=(-o:speed -debug -define:PROFILE_FILE="${OUT_DIR}/bench.spall")
+			 PKG="${ROOT}/src/bench"
+			 NAME="bench" ;;
 esac
 # GITGUD_VERSION (e.g. a release tag) is shown in the status bar; unset = development version.
 if [[ -n "${GITGUD_VERSION:-}" ]]; then FLAGS+=(-define:GITGUD_VERSION="${GITGUD_VERSION}"); fi
@@ -36,13 +36,13 @@ OUT="${OUT_DIR}/${NAME}"
 mkdir -p "${OUT_DIR}"
 
 "$ODIN" build "${PKG}" \
-    -out:"${OUT}" \
-    -vet \
-    "${FLAGS[@]}" \
-    "$@"
+	-out:"${OUT}" \
+	-vet \
+	"${FLAGS[@]}" \
+	"$@"
 
 echo "Built (${MODE}) → ${OUT}"
 
 if [[ "$MODE" == "bench" ]]; then
-    "${OUT}"
+	"${OUT}"
 fi

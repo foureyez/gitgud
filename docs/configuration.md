@@ -206,7 +206,7 @@ key.stage = space, s
 | A setting has no effect | Settings are read at startup: restart. Then look for a warning in `gitgud.log`. |
 | A key does nothing | Press `?` for the live key list. Another action of yours may have taken the key (see Conflicts); check `gitgud.log`. |
 | "git: command not found" or errors on every pane | `git` must be on the `PATH` that gitgud is started with. |
-| "Busy: still ..." in the status bar | One change to the repository runs at a time. Wait for the activity label on the right to clear and try again. |
+| "Busy: still ..." in the status bar | One change to the repository runs at a time. Wait for the `⟳` label at the right end of the top border to clear and try again. |
 | gitgud pauses for a while when quitting | A git command (usually a push or pull over a slow connection) is still running; gitgud prints "waiting for ... to finish" and exits when it is done. `Ctrl+C` in the shell stops it immediately. |
 | `P` / `p` fail with an authentication error | ssh runs in batch mode and cannot prompt inside the TUI. Use an ssh agent or a git credential helper. |
 | Wrong config directory | See [Where the config file lives](#where-the-config-file-lives); on Linux / macOS `XDG_CONFIG_HOME` overrides `~/.config`. |

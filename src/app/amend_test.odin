@@ -9,7 +9,7 @@ import "../tui"
 @(test)
 test_amend_opens_a_prefilled_form :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
-	state := app_init()
+	state := new_test_state()
 	defer app_destroy(&state)
 	state.repo = .Ready
 
@@ -36,7 +36,7 @@ test_amend_opens_a_prefilled_form :: proc(t: ^testing.T) {
 	// The form says it amends.
 	buf := tui.buffer_new(tui.Rect{0, 0, 100, 30})
 	defer tui.buffer_free(&buf)
-	render(&state, &buf)
+	app_render(&state, &buf)
 	text := screen_text(&buf)
 	testing.expect(t, strings.contains(text, "Amend last commit") && strings.contains(text, "Enter amend"), text)
 	// The bottom bar agrees ("Enter amend", not "Enter commit").
@@ -69,7 +69,7 @@ test_amend_opens_a_prefilled_form :: proc(t: ^testing.T) {
 @(test)
 test_amend_warns_when_the_commit_is_pushed :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
-	state := app_init()
+	state := new_test_state()
 	defer app_destroy(&state)
 	state.repo = .Ready
 
@@ -94,7 +94,7 @@ test_amend_warns_when_the_commit_is_pushed :: proc(t: ^testing.T) {
 	// A normal commit result says "Committed", an amend "Amended". (A state with no loaded lists, so
 	// handling the result does not start real reloads.)
 	app_destroy(&state)
-	state = app_init()
+	state = new_test_state()
 	for c in ([]struct{ amend: bool, want: string }{{false, "Committed abc1234"}, {true, "Amended abc1234"}}) {
 		res := new(Result)
 		res.kind, res.text, res.amend = .Commit, strings.clone("abc1234"), c.amend

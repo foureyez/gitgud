@@ -29,18 +29,17 @@ run :: proc() {
 	prof.init(TRACE_FILE)
 	defer prof.shutdown()
 
-  log_config_warnings(cfg)
+	log_config_warnings(cfg)
 
 	git.init()
-	theme_apply(&THEMES[cfg.theme])
+	term := tui.terminal_init()
+	defer tui.terminal_destroy(&term)
 
 
-	term := tui.init()
-	defer tui.destroy(&term)
-	tui.terminal_set_base(&term, theme_base(&THEMES[cfg.theme]))
-
-	app_state := app_init(cfg) // the state takes ownership of cfg
+	app_state := app_init(cfg) 
 	defer app_destroy(&app_state)
+
+	theme_apply(&THEMES[cfg.theme], &term)
 
 	defer {
 		tui.terminal_restore() // so a wait for a slow git command is visible on the normal screen
@@ -52,8 +51,8 @@ run :: proc() {
 	for {
 		{
 			prof.scope("frame")
-			render(&app_state, &term.current)
-			tui.flush(&term)
+			app_render(&app_state, &term.current)
+			tui.terminal_render(&term)
 			free_all(context.temp_allocator)
 		}
 

@@ -59,7 +59,7 @@ test_watch_poll_reloads_on_outside_changes :: proc(t: ^testing.T) {
 		delete(dir)
 	}
 	touch(fmt.tprintf("%s/index", dir))
-	state := app_init()
+	state := new_test_state()
 	defer app_destroy(&state)
 	state.repo, state.cfg.auto_refresh = .Ready, true
 	state.git_dir = fmt.aprintf("%s", dir)
@@ -99,7 +99,7 @@ test_focus_gained_resyncs :: proc(t: ^testing.T) {
 		delete(dir)
 	}
 	touch(fmt.tprintf("%s/index", dir))
-	state := app_init()
+	state := new_test_state()
 	defer app_destroy(&state)
 	state.repo, state.cfg.auto_refresh = .Ready, true
 	state.git_dir = fmt.aprintf("%s", dir)

@@ -25,9 +25,9 @@ test_amend_opens_a_prefilled_form :: proc(t: ^testing.T) {
 	res := new(Result)
 	res.kind, res.text = .Last_Message, strings.clone("Fix the thing\n\nIt was broken because\nof two reasons.")
 	handle_custom(&state, tui.Custom_Event{int(Task_Kind.Last_Message), res})
-	testing.expect_value(t, state.modal.kind, Modal_Kind.Commit)
-	testing.expect_value(t, state.modal.title, " Amend last commit ")
-	form := &state.modal.form
+	testing.expect_value(t, state.confirm_modal.kind, Modal_Kind.Commit)
+	testing.expect_value(t, state.confirm_modal.title, " Amend last commit ")
+	form := &state.confirm_modal.form
 	testing.expect(t, form.amend)
 	testing.expect_value(t, tui.text_edit_string(&form.subject, context.temp_allocator), "Fix the thing")
 	testing.expect_value(t, tui.text_edit_string(&form.body, context.temp_allocator), "It was broken because\nof two reasons.")
@@ -55,7 +55,7 @@ test_amend_opens_a_prefilled_form :: proc(t: ^testing.T) {
 	bad := new(Result)
 	bad.kind, bad.err = .Last_Message, strings.clone("There is no commit to amend yet")
 	handle_custom(&state, tui.Custom_Event{int(Task_Kind.Last_Message), bad})
-	testing.expect_value(t, state.modal.kind, Modal_Kind.None)
+	testing.expect_value(t, state.confirm_modal.kind, Modal_Kind.None)
 	testing.expect_value(t, state.status, "There is no commit to amend yet")
 
 	// The message arriving while another dialog is open must not replace it.
@@ -63,7 +63,7 @@ test_amend_opens_a_prefilled_form :: proc(t: ^testing.T) {
 	late := new(Result)
 	late.kind, late.text = .Last_Message, strings.clone("late")
 	handle_custom(&state, tui.Custom_Event{int(Task_Kind.Last_Message), late})
-	testing.expect_value(t, state.modal.kind, Modal_Kind.Confirm)
+	testing.expect_value(t, state.confirm_modal.kind, Modal_Kind.Confirm)
 }
 
 @(test)
@@ -76,19 +76,19 @@ test_amend_warns_when_the_commit_is_pushed :: proc(t: ^testing.T) {
 	// In sync with its upstream (ahead 0): the commit is on the remote.
 	view_set_source(&state.views[.Status], git.status_parse(strings.clone("# branch.head main\x00# branch.upstream origin/main\x00# branch.ab +0 -0\x00")))
 	open_amend_form(&state, "subject")
-	testing.expect(t, strings.contains(state.modal.form.note, "origin/main") && strings.contains(state.modal.form.note, "force-push"), state.modal.form.note)
+	testing.expect(t, strings.contains(state.confirm_modal.form.note, "origin/main") && strings.contains(state.confirm_modal.form.note, "force-push"), state.confirm_modal.form.note)
 	modal_close(&state)
 
 	// Ahead of its upstream: the commit is local, amending is free.
 	view_set_source(&state.views[.Status], git.status_parse(strings.clone("# branch.head main\x00# branch.upstream origin/main\x00# branch.ab +2 -0\x00")))
 	open_amend_form(&state, "subject")
-	testing.expect_value(t, state.modal.form.note, "")
+	testing.expect_value(t, state.confirm_modal.form.note, "")
 	modal_close(&state)
 
 	// No upstream at all: nothing to warn about.
 	view_set_source(&state.views[.Status], git.status_parse(strings.clone("# branch.head main\x00")))
 	open_amend_form(&state, "subject")
-	testing.expect_value(t, state.modal.form.note, "")
+	testing.expect_value(t, state.confirm_modal.form.note, "")
 	modal_close(&state)
 
 	// A normal commit result says "Committed", an amend "Amended". (A state with no loaded lists, so

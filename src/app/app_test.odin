@@ -266,10 +266,10 @@ test_one_repo_mutation_at_a_time :: proc(t: ^testing.T) {
 	testing.expect_value(t, len(state.activity), 0)
 
 	// A refused commit keeps its text, un-busies the form and says why.
-	state.modal = Modal{kind = .Commit}
-	tui.text_edit_insert_string(&state.modal.form.subject, "message")
+	state.confirm_modal = Modal{kind = .Commit}
+	tui.text_edit_insert_string(&state.confirm_modal.form.subject, "message")
 	submit_commit(&state)
-	form := &state.modal.form
+	form := &state.confirm_modal.form
 	testing.expect(t, !form.busy)
 	testing.expect(t, strings.contains(form.error, "pushing"), form.error)
 	testing.expect_value(t, tui.text_edit_string(&form.subject, context.temp_allocator), "message")

@@ -35,53 +35,53 @@ test_new_branch_dialog :: proc(t: ^testing.T) {
 
 	// With the Branches pane focused, n starts from the selected branch and says so.
 	handle_key(&state, tui.Key_Event{key = .Char, char = 'n'})
-	testing.expect_value(t, state.modal.kind, Modal_Kind.Input)
-	testing.expect(t, strings.contains(state.modal.body, "'topic'"), state.modal.body)
-	testing.expect_value(t, state.modal.job.ref, "topic")
-	testing.expect_value(t, state.modal.job.branch_mode, Branch_Mode.Create)
+	testing.expect_value(t, state.confirm_modal.kind, Modal_Kind.Input)
+	testing.expect(t, strings.contains(state.confirm_modal.body, "'topic'"), state.confirm_modal.body)
+	testing.expect_value(t, state.confirm_modal.job.ref, "topic")
+	testing.expect_value(t, state.confirm_modal.job.branch_mode, Branch_Mode.Create)
 
 	// An empty name is refused before git is asked.
 	handle_key(&state, tui.Key_Event{key = .Enter})
-	testing.expect_value(t, state.modal.kind, Modal_Kind.Input)
-	testing.expect(t, strings.contains(state.modal.input_error, "name"), state.modal.input_error)
+	testing.expect_value(t, state.confirm_modal.kind, Modal_Kind.Input)
+	testing.expect(t, strings.contains(state.confirm_modal.input_error, "name"), state.confirm_modal.input_error)
 	testing.expect_value(t, len(state.activity), 0)
 
 	// Typing edits the name and clears the message; while another change runs, Enter keeps the text and says why.
 	type_into(&state, "my-feature")
-	testing.expect_value(t, state.modal.input_error, "")
+	testing.expect_value(t, state.confirm_modal.input_error, "")
 	state.mutating = .Push
 	handle_key(&state, tui.Key_Event{key = .Enter})
-	testing.expect_value(t, state.modal.kind, Modal_Kind.Input)
-	testing.expect(t, !state.modal.input_busy)
-	testing.expect(t, strings.contains(state.modal.input_error, "still running"), state.modal.input_error)
-	testing.expect_value(t, tui.text_edit_string(&state.modal.input, context.temp_allocator), "my-feature")
+	testing.expect_value(t, state.confirm_modal.kind, Modal_Kind.Input)
+	testing.expect(t, !state.confirm_modal.input_busy)
+	testing.expect(t, strings.contains(state.confirm_modal.input_error, "still running"), state.confirm_modal.input_error)
+	testing.expect_value(t, tui.text_edit_string(&state.confirm_modal.input, context.temp_allocator), "my-feature")
 	state.mutating = .None
 
 	// Esc cancels without creating anything.
 	handle_key(&state, tui.Key_Event{key = .Escape})
-	testing.expect_value(t, state.modal.kind, Modal_Kind.None)
+	testing.expect_value(t, state.confirm_modal.kind, Modal_Kind.None)
 	testing.expect_value(t, len(state.activity), 0)
 
 	// From another pane the branch starts at HEAD.
 	set_focus(&state, .Status)
 	handle_key(&state, tui.Key_Event{key = .Char, char = 'n'})
-	testing.expect_value(t, state.modal.job.ref, "")
-	testing.expect(t, strings.contains(state.modal.body, "HEAD"), state.modal.body)
+	testing.expect_value(t, state.confirm_modal.job.ref, "")
+	testing.expect(t, strings.contains(state.confirm_modal.body, "HEAD"), state.confirm_modal.body)
 	modal_close(&state)
 
 	// A failure from git (name already exists ...) keeps the dialog and the typed name.
 	set_focus(&state, .Branches)
 	apply_action(&state, .Branch_New)
 	type_into(&state, "topic")
-	state.modal.input_busy = true
+	state.confirm_modal.input_busy = true
 	res := new(Result)
 	res.kind, res.branch_mode, res.err = .Branch, .Create, strings.clone("fatal: a branch named 'topic' already exists")
 	state.mutating = .Branch
 	handle_custom(&state, tui.Custom_Event{int(Task_Kind.Branch), res})
-	testing.expect_value(t, state.modal.kind, Modal_Kind.Input)
-	testing.expect(t, !state.modal.input_busy)
-	testing.expect(t, strings.contains(state.modal.input_error, "already exists"))
-	testing.expect_value(t, tui.text_edit_string(&state.modal.input, context.temp_allocator), "topic")
+	testing.expect_value(t, state.confirm_modal.kind, Modal_Kind.Input)
+	testing.expect(t, !state.confirm_modal.input_busy)
+	testing.expect(t, strings.contains(state.confirm_modal.input_error, "already exists"))
+	testing.expect_value(t, tui.text_edit_string(&state.confirm_modal.input, context.temp_allocator), "topic")
 }
 
 @(test)
@@ -94,40 +94,40 @@ test_delete_branch_tag_and_remote_branch :: proc(t: ^testing.T) {
 	// The checked-out branch cannot be deleted.
 	local.list_state.selected = 0
 	handle_key(&state, tui.Key_Event{key = .Char, char = 'd'})
-	testing.expect_value(t, state.modal.kind, Modal_Kind.None)
+	testing.expect_value(t, state.confirm_modal.kind, Modal_Kind.None)
 	testing.expect(t, strings.contains(state.status, "checked-out"), state.status)
 
 	// Another local branch: a normal question; Enter confirms (git itself refuses unmerged ones).
 	local.list_state.selected = 1
 	handle_key(&state, tui.Key_Event{key = .Char, char = 'd'})
-	testing.expect_value(t, state.modal.kind, Modal_Kind.Confirm)
-	testing.expect(t, !state.modal.strict)
-	testing.expect_value(t, state.modal.job.branch_mode, Branch_Mode.Delete)
-	testing.expect_value(t, state.modal.job.path, "topic")
+	testing.expect_value(t, state.confirm_modal.kind, Modal_Kind.Confirm)
+	testing.expect(t, !state.confirm_modal.strict)
+	testing.expect_value(t, state.confirm_modal.job.branch_mode, Branch_Mode.Delete)
+	testing.expect_value(t, state.confirm_modal.job.path, "topic")
 	modal_close(&state)
 
 	// A tag.
 	state.refs_tab = .Tags
 	handle_key(&state, tui.Key_Event{key = .Char, char = 'd'})
-	testing.expect_value(t, state.modal.job.branch_mode, Branch_Mode.Delete_Tag)
-	testing.expect_value(t, state.modal.job.path, "v1.0")
+	testing.expect_value(t, state.confirm_modal.job.branch_mode, Branch_Mode.Delete_Tag)
+	testing.expect_value(t, state.confirm_modal.job.path, "v1.0")
 	modal_close(&state)
 
 	// A branch on the server: strict, split into remote and branch name.
 	state.refs_tab = .Remote
 	handle_key(&state, tui.Key_Event{key = .Char, char = 'd'})
-	testing.expect(t, state.modal.strict)
-	testing.expect_value(t, state.modal.job.branch_mode, Branch_Mode.Delete_Remote)
-	testing.expect_value(t, state.modal.job.ref, "origin")
-	testing.expect_value(t, state.modal.job.path, "feature/x")
-	testing.expect(t, strings.contains(state.modal.body, "on the remote 'origin'"), state.modal.body)
+	testing.expect(t, state.confirm_modal.strict)
+	testing.expect_value(t, state.confirm_modal.job.branch_mode, Branch_Mode.Delete_Remote)
+	testing.expect_value(t, state.confirm_modal.job.ref, "origin")
+	testing.expect_value(t, state.confirm_modal.job.path, "feature/x")
+	testing.expect(t, strings.contains(state.confirm_modal.body, "on the remote 'origin'"), state.confirm_modal.body)
 	modal_close(&state)
 
 	// Not available from the other panes.
 	set_focus(&state, .Commits)
 	testing.expect(t, !action_available(&state, .Branch_Delete))
 	apply_action(&state, .Branch_Delete)
-	testing.expect_value(t, state.modal.kind, Modal_Kind.None)
+	testing.expect_value(t, state.confirm_modal.kind, Modal_Kind.None)
 }
 
 @(test)
@@ -143,11 +143,11 @@ test_unmerged_branch_asks_again_before_forcing :: proc(t: ^testing.T) {
 	handle_custom(&state, tui.Custom_Event{int(Task_Kind.Branch), res})
 
 	// A strict second question, whose job forces the delete.
-	testing.expect_value(t, state.modal.kind, Modal_Kind.Confirm)
-	testing.expect(t, state.modal.strict)
-	testing.expect_value(t, state.modal.job.branch_mode, Branch_Mode.Force_Delete)
-	testing.expect_value(t, state.modal.job.path, "topic")
-	testing.expect(t, strings.contains(state.modal.body, "would be lost"), state.modal.body)
+	testing.expect_value(t, state.confirm_modal.kind, Modal_Kind.Confirm)
+	testing.expect(t, state.confirm_modal.strict)
+	testing.expect_value(t, state.confirm_modal.job.branch_mode, Branch_Mode.Force_Delete)
+	testing.expect_value(t, state.confirm_modal.job.path, "topic")
+	testing.expect(t, strings.contains(state.confirm_modal.body, "would be lost"), state.confirm_modal.body)
 	modal_close(&state)
 
 	// Any other failure is just reported.
@@ -155,8 +155,8 @@ test_unmerged_branch_asks_again_before_forcing :: proc(t: ^testing.T) {
 	other := new(Result)
 	other.kind, other.branch_mode, other.err = .Branch, .Delete_Remote, strings.clone("error: failed to push some refs")
 	handle_custom(&state, tui.Custom_Event{int(Task_Kind.Branch), other})
-	testing.expect_value(t, state.modal.kind, Modal_Kind.Message)
-	testing.expect(t, strings.contains(state.modal.body, "failed to push"))
+	testing.expect_value(t, state.confirm_modal.kind, Modal_Kind.Message)
+	testing.expect(t, strings.contains(state.confirm_modal.body, "failed to push"))
 }
 
 @(test)
@@ -191,6 +191,6 @@ test_fetch :: proc(t: ^testing.T) {
 	bad := new(Result)
 	bad.kind, bad.err = .Fetch, strings.clone("fatal: unable to access 'https://example.invalid/': Could not resolve host")
 	handle_custom(&state, tui.Custom_Event{int(Task_Kind.Fetch), bad})
-	testing.expect_value(t, state.modal.title, " Fetch failed ")
-	testing.expect(t, strings.contains(state.modal.body, "Could not resolve host"))
+	testing.expect_value(t, state.confirm_modal.title, " Fetch failed ")
+	testing.expect(t, strings.contains(state.confirm_modal.body, "Could not resolve host"))
 }

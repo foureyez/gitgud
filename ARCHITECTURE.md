@@ -99,7 +99,7 @@ src/tui/
 ├── buffer.odin            Cell (rune + Style_Id), Buffer, display-width aware writes
 ├── layout.odin            Constraint-based layout engine
 ├── terminal.odin          Init/restore, resize, batched ANSI flush, poll_event, suspend
-├── terminal_posix.odin    termios / ioctl / poll+pipe doorbell (#+build linux, darwin, *bsd)
+├── terminal_posix.odin    termios / ioctl / poll+pipe doorbell (+ the file watcher's fd) (#+build linux, darwin, *bsd)
 ├── terminal_windows.odin  Console API / event-handle doorbell  (#+build windows)
 ├── events.odin            Key/Mouse/Paste/Custom events + escape sequence parser
 ├── queue.odin             post_event (any thread → UI) + run_task background workers
@@ -417,11 +417,17 @@ pull strategy, log level) or the shortcut editor. Matching shows entries whose l
 
 ### Staying in sync with the outside world
 
-`app/watch.odin` compares the modification times of a few files in the git directory (`index`, `HEAD`, `logs/HEAD`,
-`FETCH_HEAD`, `refs/stash`, the refs directories ...) once per `WATCH_INTERVAL_MS`, and the terminal's focus-in event
-(mode 1004, parsed into `tui.Focus_Event`) triggers a reload too; there is no thread and no per-OS watcher API. The main loop
-waits in `poll_event` with that timeout and repaints only when something changed (`watch_poll` / an event), so an idle app
-still writes no bytes. A result of our own mutation re-reads the stamp so it does not look like an outside change.
+`app/watch.odin` decides *what* changed by comparing the modification times of a few files in the git directory
+(`index`, `HEAD`, `logs/HEAD`, `FETCH_HEAD`, `refs/stash`, the refs directories ...) with the last look (`watch_stamp`).
+*When* to look comes from the kernel where possible: `watch_linux.odin` (inotify) and `watch_kqueue.odin` (kqueue; macOS and
+the BSDs) watch the git directory, the reflogs and the ref directories, and hand their descriptor to the terminal
+(`tui.set_wait_fd`), so `poll_event` returns when it becomes readable (no thread; `watch_poll` drains it and runs the
+stamp comparison, so lock-file noise never reloads). Windows, or a failed setup, falls back to a look every
+`WATCH_INTERVAL_MS`. The terminal's focus events (mode 1004, `tui.Focus_Event`) do the rest: focus-in reloads everything,
+and while the window is unfocused the loop sleeps with no timeout (`watch_timeout`), so an idle gitgud wakes up never.
+The loop repaints only when something changed, so an idle app writes no bytes. A result of our own mutation re-reads the
+stamp so it does not look like an outside change. Edits to working-tree files are not watched (that would need a
+recursive watch); focus-in and `r` cover them.
 `Root` resolves the real git directory with `git rev-parse --absolute-git-dir` (worktrees and submodules differ from
 `<root>/.git`).
 

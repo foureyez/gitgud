@@ -69,7 +69,8 @@ bash build.sh bench                                      # perf regression check
 - OS-specific code goes only in `src/tui/terminal_posix.odin` / `terminal_windows.odin`
   (selected by `#+build`); they implement `_enable_raw_mode`, `_disable_raw_mode`,
   `_terminal_size`, `_read_input(buf, timeout_ms)`, `_wake_init/_wake_destroy/_wake`,
-  `_suspend`. Never import `core:sys/linux` elsewhere.
+  `_suspend`. Never import `core:sys/linux` elsewhere, except `app/watch_linux.odin` / `watch_kqueue.odin` (the
+  file watcher behind `Fs_Watch`; `watch_other.odin` is the stub, and the main loop must keep working without one).
 - Write text through `buffer_set` / `buffer_set_string` (display-width aware); don't
   advance x by rune count.
 - Widget scratch memory uses `context.temp_allocator`; the main loop frees it per frame.

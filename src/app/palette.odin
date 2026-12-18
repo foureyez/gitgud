@@ -126,9 +126,9 @@ PALETTE_HINTS := []Binding {
 // ── Lifecycle ────────────────────────────────────────────────────────────────
 
 palette_open :: proc(state: ^App_State) {
-	if state.modal.kind != .None { return }
+	if state.confirm_modal.kind != .None { return }
 	state.show_help = false
-	state.modal.kind = .Palette
+	state.confirm_modal.kind = .Palette
 	p := &state.palette
 	p^ = {}
 	p.query.multiline = false
@@ -152,7 +152,7 @@ palette_destroy :: proc(p: ^Palette) {
 palette_close :: proc(state: ^App_State, keep := false) {
 	if !keep { palette_revert(state) }
 	palette_destroy(&state.palette)
-	state.modal = {}
+	state.confirm_modal = {}
 }
 
 @(private = "file")

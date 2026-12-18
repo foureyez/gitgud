@@ -122,7 +122,7 @@ test_palette_open_filter_and_run :: proc(t: ^testing.T) {
 	named, named_ok := action_by_name("palette")
 	testing.expect(t, named_ok && named == .Palette, "palette is a configurable action")
 	handle_key(s, tui.Key_Event{key = .Char, char = 'p', mods = {.Ctrl}})
-	testing.expect_value(t, s.modal.kind, Modal_Kind.Palette)
+	testing.expect_value(t, s.confirm_modal.kind, Modal_Kind.Palette)
 	labels := shown_labels(&s.palette)
 	testing.expect(t, len(labels) > 20)
 	testing.expect_value(t, labels[0], "Settings: Theme")
@@ -154,14 +154,14 @@ test_palette_open_filter_and_run :: proc(t: ^testing.T) {
 	testing.expect_value(t, len(s.palette.query.text), 0)
 	testing.expect(t, len(shown_labels(&s.palette)) > 20)
 	press(s, .Escape)
-	testing.expect_value(t, s.modal.kind, Modal_Kind.None)
+	testing.expect_value(t, s.confirm_modal.kind, Modal_Kind.None)
 
 	// Choosing a command closes the palette and runs it.
 	apply_action(s, .Palette)
 	type_text(s, "full-screen")
 	testing.expect_value(t, selected_label(&s.palette), "View: Toggle the full-screen diff")
 	testing.expect(t, !press(s, .Enter))
-	testing.expect_value(t, s.modal.kind, Modal_Kind.None)
+	testing.expect_value(t, s.confirm_modal.kind, Modal_Kind.None)
 	testing.expect(t, s.zoom)
 
 	// The Quit command quits the app.
@@ -176,15 +176,15 @@ test_palette_open_filter_and_run :: proc(t: ^testing.T) {
 	press(s, .Down)
 	testing.expect_value(t, s.palette.list.selected, 0)
 	testing.expect(t, !handle_palette_key(s, tui.Key_Event{key = .Char, char = 'c', mods = {.Ctrl}}))
-	testing.expect_value(t, s.modal.kind, Modal_Kind.None)
+	testing.expect_value(t, s.confirm_modal.kind, Modal_Kind.None)
 	apply_action(s, .Palette)
 	handle_key(s, tui.Key_Event{key = .Char, char = 'p', mods = {.Ctrl}})
-	testing.expect_value(t, s.modal.kind, Modal_Kind.None)
+	testing.expect_value(t, s.confirm_modal.kind, Modal_Kind.None)
 
 	// It does not open on top of another dialog.
 	modal_confirm(s, " x ", "y", Job{})
 	apply_action(s, .Palette)
-	testing.expect_value(t, s.modal.kind, Modal_Kind.Confirm)
+	testing.expect_value(t, s.confirm_modal.kind, Modal_Kind.Confirm)
 }
 
 @(test)
@@ -216,7 +216,7 @@ test_palette_theme_preview_and_save :: proc(t: ^testing.T) {
 	testing.expect_value(t, selected_label(&s.palette), "nord")
 	testing.expect_value(t, s.cfg.theme, nord) // the filtered selection is previewed
 	press(s, .Enter)
-	testing.expect_value(t, s.modal.kind, Modal_Kind.None)
+	testing.expect_value(t, s.confirm_modal.kind, Modal_Kind.None)
 	testing.expect_value(t, s.cfg.theme, nord)
 	testing.expect_value(t, s.status, "Theme: nord")
 	testing.expect(t, strings.contains(saved(&f), "\ntheme = nord\n"), saved(&f))

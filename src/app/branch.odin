@@ -26,7 +26,7 @@ branch_new :: proc(state: ^App_State) {
 			from = fmt.tprintf("'%s'", r.name)
 		}
 	}
-	body := fmt.tprintf("New branch from %s.\n\nIt is created and checked out.", from)
+	body := fmt.tprintf("New branch from %s.\n", from)
 	open_input(state, " New branch ", body, " Name ", Job{kind = .Branch, view = .Local, dir = state.repo_dir, branch_mode = .Create, ref = start})
 }
 
@@ -64,16 +64,16 @@ branch_delete_selected :: proc(state: ^App_State) {
 // force a refused delete, or reports the failure.
 handle_branch_result :: proc(state: ^App_State, res: ^Result) {
 	if res.err == "" {
-		if state.modal.kind == .Input { modal_close(state) }
+		if state.confirm_modal.kind == .Input { modal_close(state) }
 		state_set_status(state, "%s", res.text)
 		reload_all(state)
 		return
 	}
 	switch {
-	case res.branch_mode == .Create && state.modal.kind == .Input:
-		state.modal.input_busy = false // keep the dialog and the typed name; show why it failed
-		delete(state.modal.input_error)
-		state.modal.input_error = strings.clone(res.err)
+	case res.branch_mode == .Create && state.confirm_modal.kind == .Input:
+		state.confirm_modal.input_busy = false // keep the dialog and the typed name; show why it failed
+		delete(state.confirm_modal.input_error)
+		state.confirm_modal.input_error = strings.clone(res.err)
 	case res.branch_mode == .Delete && git.is_not_merged(res.err):
 		job := Job{kind = .Branch, view = .Local, dir = state.repo_dir, path = res.key, key = res.key, branch_mode = .Force_Delete}
 		body := fmt.tprintf("'%s' is not fully merged: commits that exist only on this branch would be lost.\n\nDelete it anyway?", res.key)

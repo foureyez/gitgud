@@ -12,11 +12,11 @@ import "../tui"
 // `path` and `key`, and the job runs.
 open_input :: proc(state: ^App_State, title, body, label: string, job: Job) {
 	modal_close(state)
-	state.modal = Modal{kind = .Input, title = title, body = strings.clone(body), job = job_clone(job), input_label = label}
+	state.confirm_modal = Modal{kind = .Input, title = title, body = strings.clone(body), job = job_clone(job), input_label = label}
 }
 
 handle_input_key :: proc(state: ^App_State, ke: tui.Key_Event) -> (quit: bool) {
-	m := &state.modal
+	m := &state.confirm_modal
 	if ke.key == .Char && ke.char == 'c' && ke.mods == {.Ctrl} { return true }
 	if m.input_busy { return false } // git is running
 
@@ -36,7 +36,7 @@ handle_input_key :: proc(state: ^App_State, ke: tui.Key_Event) -> (quit: bool) {
 
 @(private = "file")
 submit_input :: proc(state: ^App_State) {
-	m := &state.modal
+	m := &state.confirm_modal
 	text := tui.text_edit_string(&m.input, context.temp_allocator)
 	name := strings.trim_space(text)
 	delete(m.input_error)
@@ -55,7 +55,7 @@ submit_input :: proc(state: ^App_State) {
 }
 
 paint_input_form :: proc(state: ^App_State, buf: ^tui.Buffer, area: tui.Rect) {
-	m := &state.modal
+	m := &state.confirm_modal
 	width := clamp(u16(64), 30, max(area.width, 4) - 2)
 	inner_w := int(width) - 4
 	body := word_wrap(m.body, inner_w)

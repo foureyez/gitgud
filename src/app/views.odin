@@ -86,6 +86,7 @@ View :: struct {
 	detail:         tui.Paragraph_Lines,
 	detail_text:    string, // owned; the detail's spans slice into it
 	detail_scroll:  int,
+	detail_hunk:    int, // 1 + the landmark row (file / hunk header) j/k parked on; 0 = none
 	detail_key:     string, // owned; identity of the last requested detail
 	detail_seq:     int, // newest requested detail; older results are dropped
 	reset_scroll:   bool, // the next applied detail starts at the top
@@ -131,7 +132,9 @@ view_set_detail :: proc(v: ^View, text: string, lines: tui.Paragraph_Lines) {
 	view_free_detail(v)
 	v.detail_text = text
 	v.detail = lines
-	if v.reset_scroll { v.detail_scroll, v.reset_scroll = 0, false }
+	if v.reset_scroll { v.detail_scroll, v.detail_hunk, v.reset_scroll = 0, 0, false }
+	// A reload of the same diff keeps the hunk if that row is still a landmark.
+	if v.detail_hunk > 0 && (v.detail_hunk > len(lines.lines) || !detail_is_stop(lines.lines, v.detail_hunk - 1)) { v.detail_hunk = 0 }
 }
 
 // view_reset empties the view (list, detail, selection) as if never loaded.
@@ -143,7 +146,7 @@ view_reset :: proc(v: ^View) {
 	delete(v.detail_key)
 	v.detail_key = ""
 	v.list_state = {}
-	v.detail_scroll = 0
+	v.detail_scroll, v.detail_hunk = 0, 0
 	v.loaded = false
 	v.limit, v.exhausted = 0, false
 }

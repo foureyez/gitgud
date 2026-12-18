@@ -38,9 +38,9 @@ test_not_a_repository_is_explained :: proc(t: ^testing.T) {
 	// `i` asks first, then creates the repository and looks again.
 	testing.expect(t, action_available(&state, .Init))
 	apply_action(&state, .Init)
-	testing.expect_value(t, state.modal.kind, Modal_Kind.Confirm)
-	testing.expect_value(t, state.modal.job.kind, Task_Kind.Init)
-	testing.expect(t, strings.contains(state.modal.body, state.cwd))
+	testing.expect_value(t, state.confirm_modal.kind, Modal_Kind.Confirm)
+	testing.expect_value(t, state.confirm_modal.job.kind, Task_Kind.Init)
+	testing.expect(t, strings.contains(state.confirm_modal.body, state.cwd))
 	modal_close(&state)
 
 	// A successful init sends the app back to resolving the repository.
@@ -55,7 +55,7 @@ test_not_a_repository_is_explained :: proc(t: ^testing.T) {
 	res = new(Result)
 	res.kind, res.err = .Init, strings.clone("fatal: cannot mkdir .git: Permission denied")
 	handle_custom(&state, tui.Custom_Event{int(Task_Kind.Init), res})
-	testing.expect_value(t, state.modal.title, " git init failed ")
+	testing.expect_value(t, state.confirm_modal.title, " git init failed ")
 }
 
 @(test)
@@ -92,7 +92,7 @@ test_init_is_only_offered_without_a_repository :: proc(t: ^testing.T) {
 		state.repo = repo
 		testing.expectf(t, !action_available(&state, .Init), "init offered in state %v", repo)
 		apply_action(&state, .Init)
-		testing.expect_value(t, state.modal.kind, Modal_Kind.None)
+		testing.expect_value(t, state.confirm_modal.kind, Modal_Kind.None)
 	}
 	// Refresh retries the lookup after a failure.
 	state.repo = .Failed

@@ -236,6 +236,14 @@ suspend :: proc(t: ^Terminal) {
 	log.debug("resumed from suspend")
 }
 
+// set_wait_fd makes poll_event also return (nil, like a timeout) when `fd` becomes
+// readable, so the application can react to a file watcher without a thread. The
+// caller must drain the descriptor each time or poll_event returns at once. Pass
+// -1 to stop. Ignored on Windows.
+set_wait_fd :: proc(fd: int) {
+	_set_wait_fd(fd)
+}
+
 // poll_event returns the next event: posted events first (see post_event),
 // then terminal resizes, then input. It waits up to timeout_ms (-1 = until
 // something happens) and returns nil on timeout.
@@ -243,7 +251,7 @@ poll_event :: proc(t: ^Terminal, timeout_ms := 100) -> Event {
 	if ev := next_event_ready(t); ev != nil { return ev }
 	if t.input_len == 0 {
 		prof.scope("wait for input") // idle time, not work
-		t.input_len = max(_read_input(t.input[:], timeout_ms), 0)
+		t.input_len = max(_read_input(t.input[:], timeout_ms, watch = true), 0)
 		if t.input_len == 0 { return next_event_ready(t) }
 	}
 	if t.input_len >= len(PASTE_START) && string(t.input[:len(PASTE_START)]) == PASTE_START {

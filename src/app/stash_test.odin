@@ -28,26 +28,26 @@ test_stash_drop_and_pop_ask_first :: proc(t: ^testing.T) {
 
 	// d drops; it is a strict question that names the stash and says how to get it back.
 	handle_key(&state, tui.Key_Event{key = .Char, char = 'd'})
-	testing.expect_value(t, state.modal.kind, Modal_Kind.Confirm)
-	testing.expect(t, state.modal.strict)
-	testing.expect_value(t, state.modal.job.kind, Task_Kind.Stash)
-	testing.expect_value(t, state.modal.job.stash_op, git.Stash_Op.Drop)
+	testing.expect_value(t, state.confirm_modal.kind, Modal_Kind.Confirm)
+	testing.expect(t, state.confirm_modal.strict)
+	testing.expect_value(t, state.confirm_modal.job.kind, Task_Kind.Stash)
+	testing.expect_value(t, state.confirm_modal.job.stash_op, git.Stash_Op.Drop)
 	// The job carries the stash's commit hash, not its position.
-	testing.expect_value(t, state.modal.job.ref, "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
-	testing.expect(t, strings.contains(state.modal.body, "stash@{1}") && strings.contains(state.modal.body, "older one"), state.modal.body)
-	testing.expect(t, strings.contains(state.modal.body, "git stash store bbbbbbbbbbbb"), state.modal.body)
+	testing.expect_value(t, state.confirm_modal.job.ref, "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
+	testing.expect(t, strings.contains(state.confirm_modal.body, "stash@{1}") && strings.contains(state.confirm_modal.body, "older one"), state.confirm_modal.body)
+	testing.expect(t, strings.contains(state.confirm_modal.body, "git stash store bbbbbbbbbbbb"), state.confirm_modal.body)
 	testing.expect_value(t, len(state.activity), 0)
 	handle_key(&state, tui.Key_Event{key = .Enter}) // Enter does not confirm a drop
-	testing.expect_value(t, state.modal.kind, Modal_Kind.Confirm)
+	testing.expect_value(t, state.confirm_modal.kind, Modal_Kind.Confirm)
 	handle_key(&state, tui.Key_Event{key = .Char, char = 'n'})
-	testing.expect_value(t, state.modal.kind, Modal_Kind.None)
+	testing.expect_value(t, state.confirm_modal.kind, Modal_Kind.None)
 
 	// u pops: a normal question (Enter confirms), because it only adds changes and keeps the stash on conflict.
 	handle_key(&state, tui.Key_Event{key = .Char, char = 'u'})
-	testing.expect_value(t, state.modal.kind, Modal_Kind.Confirm)
-	testing.expect(t, !state.modal.strict)
-	testing.expect_value(t, state.modal.job.stash_op, git.Stash_Op.Pop)
-	testing.expect(t, strings.contains(state.modal.body, "conflicts the stash is kept"))
+	testing.expect_value(t, state.confirm_modal.kind, Modal_Kind.Confirm)
+	testing.expect(t, !state.confirm_modal.strict)
+	testing.expect_value(t, state.confirm_modal.job.stash_op, git.Stash_Op.Pop)
+	testing.expect(t, strings.contains(state.confirm_modal.body, "conflicts the stash is kept"))
 	modal_close(&state)
 }
 
@@ -60,7 +60,7 @@ test_stash_apply_runs_at_once :: proc(t: ^testing.T) {
 
 	// Space applies the selected stash without a question (it can be undone).
 	handle_key(&state, tui.Key_Event{key = .Char, char = ' '})
-	testing.expect_value(t, state.modal.kind, Modal_Kind.None)
+	testing.expect_value(t, state.confirm_modal.kind, Modal_Kind.None)
 	testing.expect(t, strings.contains(state.status, "Busy"), state.status) // it tried to run
 	// The explicit commands exist for the palette too.
 	delete(state.status)
@@ -78,7 +78,7 @@ test_stash_keys_only_in_the_stash_pane :: proc(t: ^testing.T) {
 		set_focus(&state, focus)
 		for a in ([]Action{.Stash_Apply, .Stash_Pop, .Stash_Drop}) { testing.expectf(t, !action_available(&state, a), "%v available in %v", a, focus) }
 		apply_action(&state, .Stash_Drop)
-		testing.expect_value(t, state.modal.kind, Modal_Kind.None)
+		testing.expect_value(t, state.confirm_modal.kind, Modal_Kind.None)
 	}
 	set_focus(&state, .Stash)
 	for a in ([]Action{.Stash_Apply, .Stash_Pop, .Stash_Drop, .Delete}) { testing.expectf(t, action_available(&state, a), "%v unavailable in the Stash pane", a) }
@@ -92,7 +92,7 @@ test_stash_keys_only_in_the_stash_pane :: proc(t: ^testing.T) {
 	empty.repo = .Ready
 	set_focus(&empty, .Stash)
 	apply_action(&empty, .Stash_Drop)
-	testing.expect_value(t, empty.modal.kind, Modal_Kind.None)
+	testing.expect_value(t, empty.confirm_modal.kind, Modal_Kind.None)
 }
 
 @(test)
@@ -106,7 +106,7 @@ test_stash_result_handling :: proc(t: ^testing.T) {
 	res.kind, res.stash_op, res.err = .Stash, .Pop, strings.clone("CONFLICT (content): Merge conflict in a.txt\nThe stash entry is kept in case you need it again.")
 	handle_custom(&state, tui.Custom_Event{int(Task_Kind.Stash), res})
 	testing.expect_value(t, state.mutating, Task_Kind.None)
-	testing.expect_value(t, state.modal.kind, Modal_Kind.Message)
-	testing.expect_value(t, state.modal.title, " Stash: popping failed ")
-	testing.expect(t, strings.contains(state.modal.body, "kept"))
+	testing.expect_value(t, state.confirm_modal.kind, Modal_Kind.Message)
+	testing.expect_value(t, state.confirm_modal.title, " Stash: popping failed ")
+	testing.expect(t, strings.contains(state.confirm_modal.body, "kept"))
 }

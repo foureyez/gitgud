@@ -93,10 +93,12 @@ paragraph_lines_free :: proc(pl: ^Paragraph_Lines, allocator := context.allocato
 // Paragraph renders pre-indexed lines into a rectangular area.
 // All content is clipped to the area; wrapping is decided at index time.
 Paragraph :: struct {
-	lines:     [][]Span,
-	alignment: Alignment,
-	block:     Maybe(Block),
-	scroll:    int, // vertical scroll offset in rows
+	lines:      [][]Span,
+	alignment:  Alignment,
+	block:      Maybe(Block),
+	scroll:     int, // vertical scroll offset in rows
+	mark:       [2]int, // line range whose first cells get mark_style (the current diff hunk); x < 0 = none
+	mark_style: Style, // applied over the cell's own style (keeps its fg)
 }
 
 // paragraph_render draws p into buf within area, rendering only the rows in
@@ -133,6 +135,14 @@ paragraph_render :: proc(p: Paragraph, buf: ^Buffer, area: Rect) {
 		y := para_area.y + u16(i)
 		for s in line {
 			x = buffer_set_string(buf, x, y, s.text, s.style, right - x)
+		}
+		row := start + i
+		if p.mark.x >= 0 && p.mark.x <= row && row < p.mark.y {
+			c := buffer_get(buf, para_area.x, y)
+			st := buffer_style(buf, c^)
+			if p.mark_style.bg != nil { st.bg = p.mark_style.bg }
+			st.mods += p.mark_style.mods
+			c.style = style_intern(buf.styles, st)
 		}
 	}
 }

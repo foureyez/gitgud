@@ -133,9 +133,9 @@ test_commit_form_keys :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
 	state := new_test_state()
 	defer app_destroy(&state)
-	state.modal = Modal{kind = .Commit, title = " Commit "}
-	state.modal.form.body.multiline = true
-	form := &state.modal.form
+	state.confirm_modal = Modal{kind = .Commit, title = " Commit "}
+	state.confirm_modal.form.body.multiline = true
+	form := &state.confirm_modal.form
 
 	type :: proc(state: ^App_State, s: string) {
 		for r in s { handle_key(state, tui.Key_Event{key = .Char, char = r}) }
@@ -147,10 +147,10 @@ test_commit_form_keys :: proc(t: ^testing.T) {
 
 	// Enter on an empty subject is refused (nothing is spawned).
 	handle_key(&state, tui.Key_Event{key = .Escape}) // cancels the form...
-	testing.expect_value(t, state.modal.kind, Modal_Kind.None)
-	state.modal = Modal{kind = .Commit, title = " Commit "}
-	state.modal.form.body.multiline = true
-	form = &state.modal.form
+	testing.expect_value(t, state.confirm_modal.kind, Modal_Kind.None)
+	state.confirm_modal = Modal{kind = .Commit, title = " Commit "}
+	state.confirm_modal.form.body.multiline = true
+	form = &state.confirm_modal.form
 	handle_key(&state, tui.Key_Event{key = .Enter})
 	testing.expect(t, form.error != "")
 	testing.expect(t, !form.busy)
@@ -373,8 +373,101 @@ test_refs_tabs_only_when_focused :: proc(t: ^testing.T) {
 		set_focus(&state, focus)
 		for a in ([]Action{.Commit, .Stage_All, .Push, .Pull, .Stage, .Checkout, .Activate}) { apply_action(&state, a) }
 		testing.expect_value(t, len(state.activity), 0)
-		testing.expect_value(t, state.modal.kind, Modal_Kind.None)
+		testing.expect_value(t, state.confirm_modal.kind, Modal_Kind.None)
 	}
+}
+
+@(test)
+test_diff_moves_by_hunks :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	state := new_test_state()
+	defer app_destroy(&state)
+
+	text := strings.concatenate({
+		"commit 0123456789abcdef\n", // 0
+		"Author: A <a@b.c>\n",
+		"Date:   today\n",
+		"\n",
+		"    subject\n", // 4
+		"\n",
+		" a.txt | 2 +-\n",
+		"\n",
+		"diff --git a/a.txt b/a.txt\n", // 8
+		"index 111..222 100644\n",
+		"--- a/a.txt\n",
+		"+++ b/a.txt\n",
+		"@@ -1,2 +1,3 @@\n", // 12
+		" ctx\n",
+		"-old\n",
+		"+new\n",
+		"+newer\n",
+		"@@ -10,1 +10,2 @@\n", // 17
+		" c\n",
+		"+x\n",
+		"diff --git a/b.txt b/b.txt\n", // 20
+		"--- /dev/null\n",
+		"+++ b/b.txt\n",
+		"@@ -0,0 +1,2 @@\n", // 23
+		"+a\n",
+		"+b\n", // 25
+	}, context.temp_allocator)
+	state_set_diff(&state, {{text, tui.STYLE_DEFAULT}})
+	set_focus(&state, .Detail)
+
+	// j/k move a hunk cursor over the commit, file and hunk headers.
+	v := detail_view(&state)
+	stops := [?]int{0, 8, 12, 17, 20, 23}
+	for s in stops {
+		apply_action(&state, .Down)
+		testing.expect_value(t, v.detail_hunk - 1, s)
+	}
+	// The mark covers the cursor's section: its header up to the next landmark.
+	testing.expect_value(t, detail_mark_range(v), [2]int{23, 26})
+	v.detail_hunk = 12 + 1
+	testing.expect_value(t, detail_mark_range(v), [2]int{12, 17})
+	v.detail_hunk = 8 + 1
+	testing.expect_value(t, detail_mark_range(v), [2]int{8, 12})
+	// Past the last landmark j scrolls a line and the cursor stays.
+	v.detail_hunk, v.detail_scroll = 23 + 1, 23
+	apply_action(&state, .Down)
+	testing.expect_value(t, v.detail_scroll, 24)
+	testing.expect_value(t, v.detail_hunk - 1, 23)
+	ups := [?]int{20, 17, 12, 8, 0}
+	for s in ups {
+		apply_action(&state, .Up)
+		testing.expect_value(t, v.detail_hunk - 1, s)
+	}
+
+	// The diff fits on screen (scroll stays 0), yet j still moves the mark. Its
+	// first cells carry the selection style; compare the same cells unfocused
+	// to see exactly the mark (theme-agnostic).
+	buf := tui.buffer_new(tui.Rect{0, 0, 100, 40})
+	defer tui.buffer_free(&buf)
+	app_render(&state, &buf)
+	apply_action(&state, .Down) // to the file header at row 8
+	apply_action(&state, .Down) // to the first hunk at row 12
+	testing.expect_value(t, v.detail_scroll, 0)
+	testing.expect_value(t, v.detail_hunk - 1, 12)
+	app_render(&state, &buf)
+	inner := tui.block_inner(state.frame.blocks[.Detail], state.frame.rects[.Detail])
+	cell :: proc(buf: ^tui.Buffer, x, y: u16) -> tui.Style { return tui.buffer_style(buf, tui.buffer_get(buf, x, y)^) }
+	focused: [26]tui.Style
+	for r in 0 ..< 26 { focused[r] = cell(&buf, inner.x, inner.y + u16(r)) }
+	set_focus(&state, .Status)
+	app_render(&state, &buf)
+	for r in 0 ..< 26 {
+		differs := focused[r] != cell(&buf, inner.x, inner.y + u16(r))
+		testing.expectf(t, differs == (r >= 12 && r < 17), "row %d marked = %v", r, differs)
+	}
+
+	// A new diff drops the cursor; text with no landmarks scrolls a line as usual.
+	set_focus(&state, .Detail)
+	state_set_diff(&state, {{"one\ntwo\nthree\n", tui.STYLE_DEFAULT}})
+	testing.expect_value(t, detail_mark_range(v), [2]int{-1, -1})
+	state.frame.diff_height = 1
+	apply_action(&state, .Down)
+	testing.expect_value(t, v.detail_scroll, 1)
+	testing.expect_value(t, detail_mark_range(v), [2]int{-1, -1})
 }
 
 @(test)

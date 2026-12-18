@@ -61,12 +61,15 @@ _wake :: proc "contextless" () {
 	if wake_event != nil { win.SetEvent(wake_event) }
 }
 
+// _set_wait_fd is a no-op: there is no file watcher on Windows (the app polls).
+_set_wait_fd :: proc(fd: int) {}
+
 // _suspend is a no-op: Windows consoles have no job control.
 _suspend :: proc() {}
 
 // _read_input waits up to timeout_ms (-1 = forever) for console input and converts the UTF-16
 // characters of key-down events (VT sequences included) to UTF-8.
-_read_input :: proc(buf: []byte, timeout_ms: int) -> int {
+_read_input :: proc(buf: []byte, timeout_ms: int, watch := false) -> int {
 	stdin := win.GetStdHandle(win.STD_INPUT_HANDLE)
 	handles := [2]win.HANDLE{stdin, wake_event}
 	count_h := win.DWORD(2 if wake_event != nil else 1)

@@ -184,7 +184,7 @@ App_State :: struct {
 	next_seq:      int,
 	show_help:     bool,
 	help_scroll:   int, // first visible row of the help popup
-	modal:         Modal,
+	confirm_modal: Modal,
 	keymap:        Keymap,
 	// Settings that can change while the app runs (the command palette edits and
 	// saves them); owned, freed by config_destroy.
@@ -199,6 +199,8 @@ App_State :: struct {
 	pending_osc52: string, // owned; escape sequence to send to the terminal between frames (clipboard)
 	git_dir:       string, // owned; the repository's .git directory (watched for changes made elsewhere)
 	watch:         Watch_Stamp, // modification times of the files in git_dir at the last look
+	fs_watch:      Fs_Watch, // kernel notifications for git_dir; fd <= 0 = none (the loop polls instead)
+	unfocused:     bool, // the terminal reported that its window lost focus
 	mutating:      Task_Kind, // the repo-changing job in flight (.None when idle); only one runs at a time
 	want_suspend:  bool, // set by the Suspend action; the loop calls tui.suspend
 
@@ -223,6 +225,7 @@ app_destroy :: proc(state: ^App_State) {
 	delete(state.pending_osc52)
 	delete(state.cwd)
 	delete(state.git_dir)
+	watch_stop(state)
 	for &v in state.views { view_destroy(&v) }
 	modal_close(state)
 	keymap_destroy(&state.keymap)
@@ -328,7 +331,7 @@ state_set_diff :: proc(state: ^App_State, spans: []tui.Span) {
 	v := detail_view(state)
 	view_free_detail(v)
 	v.detail = tui.paragraph_index(spans)
-	v.detail_scroll = 0
+	v.detail_scroll, v.detail_hunk = 0, 0
 }
 
 diff_max_scroll :: proc(state: ^App_State) -> int {
@@ -340,29 +343,74 @@ diff_scroll_by :: proc(state: ^App_State, delta: int) {
 	v.detail_scroll = clamp(v.detail_scroll + delta, 0, diff_max_scroll(state))
 }
 
+// detail_is_stop reports whether a detail row starts a navigation landmark: a
+// file header, a hunk header, a commit header or a Staged/Unstaged heading.
+// j/k park the scroll on these instead of stepping a line.
+detail_is_stop :: proc(lines: [][]tui.Span, i: int) -> bool {
+	segs := lines[i]
+	if len(segs) == 0 { return false }
+	t := segs[0].text
+	return strings.has_prefix(t, "diff ") || strings.has_prefix(t, "@@") ||
+		strings.has_prefix(t, "commit ") || strings.has_prefix(t, git.DIFF_HEADING)
+}
+
+// detail_next_stop returns the next landmark row strictly after `from`
+// (dir = 1) or strictly before it (dir = -1), or -1 when there is none.
+detail_next_stop :: proc(lines: [][]tui.Span, from, dir: int) -> int {
+	for i := from + dir; i >= 0 && i < len(lines); i += dir {
+		if detail_is_stop(lines, i) { return i }
+	}
+	return -1
+}
+
+// detail_mark_range is the section the hunk cursor is on: its landmark row up
+// to the next landmark (or the end). {-1, -1} when no hunk is selected.
+detail_mark_range :: proc(v: ^View) -> [2]int {
+	if v.detail_hunk == 0 { return {-1, -1} }
+	lo := v.detail_hunk - 1
+	hi := detail_next_stop(v.detail.lines, lo, 1)
+	return {lo, len(v.detail.lines) if hi < 0 else hi}
+}
+
+// detail_step_hunk moves the hunk cursor to the next (dir = 1) or previous
+// (dir = -1) landmark and scrolls so the section is in view: its header at the
+// top when the content allows. Returns false when there is no landmark that
+// way, so the caller falls back to line scrolling.
+detail_step_hunk :: proc(state: ^App_State, dir: int) -> bool {
+	v := detail_view(state)
+	lines := v.detail.lines
+	from := v.detail_hunk - 1
+	if v.detail_hunk == 0 { from = v.detail_scroll - dir } // nothing selected yet: start at the top row on screen
+	next := detail_next_stop(lines, from, dir)
+	if next < 0 { return false }
+	v.detail_hunk = next + 1
+	v.detail_scroll = min(next, diff_max_scroll(state))
+	return true
+}
+
 // ── Modal dialogs ────────────────────────────────────────────────────────────
 
 modal_close :: proc(state: ^App_State) {
-	if state.modal.kind == .Palette { palette_destroy(&state.palette) }
-	tui.text_edit_destroy(&state.modal.input)
-	delete(state.modal.input_error)
-	delete(state.modal.body)
-	job_free(&state.modal.job)
-	tui.text_edit_destroy(&state.modal.form.subject)
-	tui.text_edit_destroy(&state.modal.form.body)
-	delete(state.modal.form.error)
-	delete(state.modal.form.note)
-	state.modal = {}
+	if state.confirm_modal.kind == .Palette { palette_destroy(&state.palette) }
+	tui.text_edit_destroy(&state.confirm_modal.input)
+	delete(state.confirm_modal.input_error)
+	delete(state.confirm_modal.body)
+	job_free(&state.confirm_modal.job)
+	tui.text_edit_destroy(&state.confirm_modal.form.subject)
+	tui.text_edit_destroy(&state.confirm_modal.form.body)
+	delete(state.confirm_modal.form.error)
+	delete(state.confirm_modal.form.note)
+	state.confirm_modal = {}
 }
 
 modal_message :: proc(state: ^App_State, title, body: string) {
 	modal_close(state)
-	state.modal = Modal{kind = .Message, title = title, body = strings.clone(body)}
+	state.confirm_modal = Modal{kind = .Message, title = title, body = strings.clone(body)}
 }
 
 modal_confirm :: proc(state: ^App_State, title, body: string, job: Job, strict := false) {
 	modal_close(state)
-	state.modal = Modal{kind = .Confirm, title = title, body = strings.clone(body), job = job_clone(job), strict = strict}
+	state.confirm_modal = Modal{kind = .Confirm, title = title, body = strings.clone(body), job = job_clone(job), strict = strict}
 }
 
 // ── Task orchestration ───────────────────────────────────────────────────────
@@ -612,19 +660,20 @@ handle_event :: proc(state: ^App_State, ev: tui.Event) -> (quit: bool) {
 	case tui.Custom_Event:
 		handle_custom(state, e)
 	case tui.Focus_Event:
+		state.unfocused = !e.focused
 		if e.focused { focus_gained(state) }
 	case tui.Paste_Event:
 		log.debugf("paste %d bytes", len(e.text))
-		if state.modal.kind == .Commit && !state.modal.form.busy {
-			form := &state.modal.form
+		if state.confirm_modal.kind == .Commit && !state.confirm_modal.form.busy {
+			form := &state.confirm_modal.form
 			tui.text_edit_insert_string(&form.subject if form.field == .Subject else &form.body, e.text)
 		}
 		if state.filtering {
 			tui.text_edit_insert_string(&state.filter_edit, e.text)
 			view_set_filter(&state.views[state.filter_view], tui.text_edit_string(&state.filter_edit, context.temp_allocator))
 		}
-		if state.modal.kind == .Palette { palette_paste(state, e.text) }
-		if state.modal.kind == .Input && !state.modal.input_busy { tui.text_edit_insert_string(&state.modal.input, e.text) }
+		if state.confirm_modal.kind == .Palette { palette_paste(state, e.text) }
+		if state.confirm_modal.kind == .Input && !state.confirm_modal.input_busy { tui.text_edit_insert_string(&state.confirm_modal.input, e.text) }
 	case tui.Resize_Event:
 	}
 	return false
@@ -633,11 +682,11 @@ handle_event :: proc(state: ^App_State, ev: tui.Event) -> (quit: bool) {
 // key_bindings returns the table that currently receives keys.
 key_bindings :: proc(state: ^App_State) -> []Binding {
 	switch {
-	case state.modal.kind == .Confirm: return CONFIRM_BINDINGS
-	case state.modal.kind == .Message: return MESSAGE_BINDINGS
-	case state.modal.kind == .Commit: return nil // handled by handle_commit_key
-	case state.modal.kind == .Palette: return nil // handled by handle_palette_key
-	case state.modal.kind == .Input: return nil // handled by handle_input_key
+	case state.confirm_modal.kind == .Confirm: return CONFIRM_BINDINGS
+	case state.confirm_modal.kind == .Message: return MESSAGE_BINDINGS
+	case state.confirm_modal.kind == .Commit: return nil // handled by handle_commit_key
+	case state.confirm_modal.kind == .Palette: return nil // handled by handle_palette_key
+	case state.confirm_modal.kind == .Input: return nil // handled by handle_input_key
 	case state.show_help: return POPUP_BINDINGS
 	}
 	return state.keymap.bindings
@@ -646,12 +695,12 @@ key_bindings :: proc(state: ^App_State) -> []Binding {
 // handle_key applies one key press to the state. Returns true to quit.
 handle_key :: proc(state: ^App_State, ke: tui.Key_Event) -> (quit: bool) {
 	log.debugf("key %v", ke)
-	if state.modal.kind == .Commit { return handle_commit_key(state, ke) }
+	if state.confirm_modal.kind == .Commit { return handle_commit_key(state, ke) }
 	if state.filtering { return handle_filter_key(state, ke) }
-	if state.modal.kind == .Palette { return handle_palette_key(state, ke) }
-	if state.modal.kind == .Input { return handle_input_key(state, ke) }
+	if state.confirm_modal.kind == .Palette { return handle_palette_key(state, ke) }
+	if state.confirm_modal.kind == .Input { return handle_input_key(state, ke) }
 	// Enter must not confirm a destructive question: it is too easy to press by habit.
-	if state.modal.kind == .Confirm && state.modal.strict && ke.key == .Enter { return false }
+	if state.confirm_modal.kind == .Confirm && state.confirm_modal.strict && ke.key == .Enter { return false }
 	// Raw mode disables SIGINT; Ctrl+C is a normal binding.
 	action, ok := tui.binding_find(key_bindings(state), ke)
 	if !ok { return false }
@@ -749,8 +798,8 @@ apply_action :: proc(state: ^App_State, action: Action) -> (quit: bool) {
 	case .Pull:
 		remote_op(state, .Pull)
 	case .Confirm:
-		if state.modal.kind == .Confirm {
-			run_job(state, state.modal.job)
+		if state.confirm_modal.kind == .Confirm {
+			run_job(state, state.confirm_modal.job)
 			modal_close(state)
 		}
 	case .Suspend:
@@ -983,15 +1032,15 @@ open_commit_form :: proc(state: ^App_State) {
 	modal_close(state)
 	delete(state.status)
 	state.status = ""
-	state.modal = Modal{kind = .Commit, title = " Commit "}
-	state.modal.form.body.multiline = true
+	state.confirm_modal = Modal{kind = .Commit, title = " Commit "}
+	state.confirm_modal.form.body.multiline = true
 }
 
 // handle_commit_key edits the commit form. Enter commits; Alt+Enter adds a
 // newline to the description; Tab switches field; Esc cancels.
 @(private = "file")
 handle_commit_key :: proc(state: ^App_State, ke: tui.Key_Event) -> (quit: bool) {
-	form := &state.modal.form
+	form := &state.confirm_modal.form
 	if ke.key == .Char && ke.char == 'c' && ke.mods == {.Ctrl} { return true }
 	if form.busy { return false } // git is running; nothing to edit
 
@@ -1019,7 +1068,7 @@ handle_commit_key :: proc(state: ^App_State, ke: tui.Key_Event) -> (quit: bool) 
 }
 
 submit_commit :: proc(state: ^App_State) {
-	form := &state.modal.form
+	form := &state.confirm_modal.form
 	subject := strings.trim_space(tui.text_edit_string(&form.subject, context.temp_allocator))
 	if subject == "" {
 		delete(form.error)
@@ -1048,6 +1097,9 @@ remote_op :: proc(state: ^App_State, kind: Task_Kind) {
 // move scrolls the focused pane by `delta` rows (saturating).
 move :: proc(state: ^App_State, delta: int) {
 	if state.focus == .Detail {
+		// One step moves the hunk cursor to the next / previous file or hunk
+		// header; past the last one (or in text with none) it scrolls a line.
+		if (delta == 1 || delta == -1) && detail_step_hunk(state, delta) { return }
 		diff_scroll_by(state, clamp(delta, -max(int) / 2, max(int) / 2))
 		return
 	}
@@ -1056,7 +1108,7 @@ move :: proc(state: ^App_State, delta: int) {
 }
 
 handle_mouse :: proc(state: ^App_State, m: tui.Mouse_Event) {
-	if state.show_help || state.modal.kind != .None || state.filtering { return }
+	if state.show_help || state.confirm_modal.kind != .None || state.filtering { return }
 	f := &state.frame
 	hit, found := Panel.Status, false
 	for p in Panel {
@@ -1138,6 +1190,7 @@ handle_custom :: proc(state: ^App_State, ce: tui.Custom_Event) {
 		delete(state.git_dir)
 		state.git_dir, res.aux = res.aux, ""
 		state.watch = watch_stamp(state.git_dir)
+		watch_start(state)
 	case .List:
 		apply_list(state, res)
 	case .Detail:
@@ -1150,10 +1203,10 @@ handle_custom :: proc(state: ^App_State, ce: tui.Custom_Event) {
 		start_list_load(state, .Status)
 	case .Commit:
 		if res.err != "" {
-			if state.modal.kind == .Commit { // keep the form so the message is not lost
-				state.modal.form.busy = false
-				delete(state.modal.form.error)
-				state.modal.form.error = strings.clone(res.err)
+			if state.confirm_modal.kind == .Commit { // keep the form so the message is not lost
+				state.confirm_modal.form.busy = false
+				delete(state.confirm_modal.form.error)
+				state.confirm_modal.form.error = strings.clone(res.err)
 			}
 			return
 		}
@@ -1169,7 +1222,7 @@ handle_custom :: proc(state: ^App_State, ce: tui.Custom_Event) {
 	case .Last_Message:
 		if res.err != "" {
 			state_set_status(state, "%s", res.err)
-		} else if state.modal.kind == .None {
+		} else if state.confirm_modal.kind == .None {
 			open_amend_form(state, res.text)
 		}
 	case .Fetch:
@@ -1327,8 +1380,8 @@ shutdown_tasks :: proc(state: ^App_State) {
 open_amend_form :: proc(state: ^App_State, message: string) {
 	subject, body := git.message_split(message)
 	modal_close(state)
-	state.modal = Modal{kind = .Commit, title = " Amend last commit "}
-	form := &state.modal.form
+	state.confirm_modal = Modal{kind = .Commit, title = " Amend last commit "}
+	form := &state.confirm_modal.form
 	form.amend = true
 	form.body.multiline = true
 	tui.text_edit_insert_string(&form.subject, subject)

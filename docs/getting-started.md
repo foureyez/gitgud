@@ -112,7 +112,7 @@ through the matches. Commits are filtered among those already loaded.
   will be committed* and *Unstaged: not staged yet*, so you can see what the commit will contain.
 
 - **The lists refresh by themselves.** When another terminal commits, stages, checks out, stashes or fetches, gitgud
-  notices within about a second. When the window regains focus (terminals that report focus: iTerm2, kitty, WezTerm,
+  notices right away (on Windows within about a second). When the window regains focus (terminals that report focus: iTerm2, kitty, WezTerm,
   Windows Terminal, tmux with `focus-events on`, ...) everything is reloaded, which also picks up files you edited in an
   editor. `r` always reloads, and `auto_refresh = false` turns the automatic part off.
 - **History loads as you scroll.** The Commits pane starts with 300 commits and loads the next 300 when you get near the
@@ -175,7 +175,7 @@ change lasts only until you quit.
 | Check out a remote branch | `2`, `]` for the Remote tab, select it, `Space`. gitgud asks before creating a local tracking branch. |
 | Check out a tag (detached HEAD) | `2`, `]` `]` for Tags, select, `Space` |
 | Browse a branch's history | `2`, select the branch, then `3` (or `Enter`): the Commits pane lists its commits |
-| Read a commit | `3`, select it, `Enter` to focus the diff and scroll with `j` / `k` |
+| Read a commit | `3`, select it, `Enter` to focus the diff; `j` / `k` jump hunk to hunk |
 | Look at a stash | `4`: the diff shows the stash's patch |
 | Apply, pop or drop a stash | `4`, select it, `Space` (apply), `u` (pop) or `d` (drop) |
 | Start a branch | `n` (from the selected branch if Branches is focused), type the name, `Enter` |
@@ -198,7 +198,7 @@ change lasts only until you quit.
 |---|---|
 | `1` `2` `3` `4` | Jump to the Status / Branches / Commits / Stash pane |
 | `Tab` / `Shift+Tab` | Next / previous list (never the diff) |
-| `j` `k` / arrows, `PgUp` `PgDn`, `g` `G` | Move, page, jump to the top / bottom (scrolls the diff when it has focus) |
+| `j` `k` / arrows, `PgUp` `PgDn`, `g` `G` | Move, page, jump to the top / bottom. In the focused diff, `j` / `k` select the next / previous file or hunk (`@@`), marked by a highlighted strip down its first column; `PgUp` `PgDn` and the wheel scroll by lines |
 | `Enter` / `Esc` | Move focus inward (list → diff; Branches → its commits → diff) / back out |
 | `Space` | The action for the selection in the focused pane: stage in Status, check out in Branches |
 | `s` `o` | The same two actions, usable from any pane |

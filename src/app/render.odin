@@ -27,8 +27,6 @@ Frame :: struct {
 	sb_state:      tui.Scrollbar_State,
 }
 
-// render draws the whole UI for `state` into `buf` in two phases:
-// compute geometry/state first (no buffer writes), then paint back-to-front.
 app_render :: proc(state: ^App_State, buf: ^tui.Buffer) {
 	prof.scope(#procedure)
 	compute_frame(state, buf.area)
@@ -250,7 +248,7 @@ render_frame :: proc(state: ^App_State, buf: ^tui.Buffer) {
 	paint_status_bar(state, f.status_rect, buf)
 
 	if state.show_help { paint_help_popup(state, buf, f.area) }
-	if state.modal.kind != .None { paint_modal(state, buf, f.area) }
+	if state.confirm_modal.kind != .None { paint_modal(state, buf, f.area) }
 }
 
 // paint_list draws one list pane: its border, rows and the empty / loading note.
@@ -299,11 +297,12 @@ paint_repo_failure :: proc(state: ^App_State, buf: ^tui.Buffer, inner: tui.Rect,
 paint_detail :: proc(state: ^App_State, buf: ^tui.Buffer) {
 	f := &state.frame
 	dv := detail_view(state)
-	tui.paragraph_render(
-		tui.Paragraph{lines = dv.detail.lines, block = f.blocks[.Detail], scroll = dv.detail_scroll},
-		buf,
-		f.rects[.Detail],
-	)
+	para := tui.Paragraph{lines = dv.detail.lines, block = f.blocks[.Detail], scroll = dv.detail_scroll}
+	if state.focus == .Detail {
+		para.mark = detail_mark_range(dv) // the hunk the scroll is parked on
+		para.mark_style = S.selection
+	}
+	tui.paragraph_render(para, buf, f.rects[.Detail])
 	// The thumb overlays the paragraph's right border column: after it.
 	scrollbar := tui.scrollbar_default()
 	scrollbar.thumb_style = tui.style_fg(tui.STYLE_DEFAULT, S.accent)
@@ -468,7 +467,7 @@ paint_help_popup :: proc(state: ^App_State, buf: ^tui.Buffer, area: tui.Rect) {
 // paint_modal draws the centred confirmation / message dialog.
 @(private = "file")
 paint_modal :: proc(state: ^App_State, buf: ^tui.Buffer, area: tui.Rect) {
-	m := &state.modal
+	m := &state.confirm_modal
 	if m.kind == .Commit {
 		paint_commit_form(state, buf, area)
 		return
@@ -536,11 +535,11 @@ COMMIT_HINTS := []Binding {
 // own keys while it is open, otherwise the configured hints that apply here
 // (the same test apply_action uses). Allocated from the frame's temp allocator.
 hint_bindings :: proc(state: ^App_State) -> []Binding {
-	if state.modal.kind == .Commit { return AMEND_HINTS if state.modal.form.amend else COMMIT_HINTS }
-	if state.modal.kind == .Palette { return PALETTE_HINTS }
-	if state.modal.kind == .Input { return INPUT_HINTS }
-	if state.modal.kind == .Confirm && state.modal.strict { return STRICT_CONFIRM_HINTS }
-	if state.modal.kind != .None || state.show_help { return key_bindings(state) }
+	if state.confirm_modal.kind == .Commit { return AMEND_HINTS if state.confirm_modal.form.amend else COMMIT_HINTS }
+	if state.confirm_modal.kind == .Palette { return PALETTE_HINTS }
+	if state.confirm_modal.kind == .Input { return INPUT_HINTS }
+	if state.confirm_modal.kind == .Confirm && state.confirm_modal.strict { return STRICT_CONFIRM_HINTS }
+	if state.confirm_modal.kind != .None || state.show_help { return key_bindings(state) }
 	out := make([dynamic]Binding, 0, len(state.keymap.hints) + 1, context.temp_allocator)
 	if focused_list_filter(state) != "" { append(&out, Binding{label = "Esc", desc = "clear filter"}) } // first: it is what Esc does now
 	for h_ in state.keymap.hints {
@@ -604,7 +603,7 @@ word_wrap :: proc(text: string, width: int) -> string {
 // and a one-line key hint.
 @(private = "file")
 paint_commit_form :: proc(state: ^App_State, buf: ^tui.Buffer, area: tui.Rect) {
-	form := &state.modal.form
+	form := &state.confirm_modal.form
 	width := clamp(u16(72), 30, max(area.width, 4) - 2)
 	inner_w := int(width) - 4
 
@@ -618,7 +617,7 @@ paint_commit_form :: proc(state: ^App_State, buf: ^tui.Buffer, area: tui.Rect) {
 	popup := tui.rect_centered(area, width, height)
 	tui.buffer_clear(buf, popup)
 
-	outer := tui.Block{title = state.modal.title, title_style = S.title, border_style = .Rounded, border_color = S.border, focused = true, focus_color = S.accent}
+	outer := tui.Block{title = state.confirm_modal.title, title_style = S.title, border_style = .Rounded, border_color = S.border, focused = true, focus_color = S.accent}
 	tui.block_render(outer, buf, popup)
 	inner := tui.block_inner(outer, popup)
 	if inner.height < 5 { return }

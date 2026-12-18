@@ -97,19 +97,33 @@ _suspend :: proc() {
 	posix.kill(posix.getpid(), .SIGSTOP)
 }
 
-// _read_input waits up to timeout_ms (-1 = forever) for stdin or a wake-up.
-// Returns the number of input bytes read (0 on timeout, wake-up or error).
-_read_input :: proc(buf: []byte, timeout_ms: int) -> int {
-	fds: [2]posix.pollfd
+// extra_wait_fd is an application file descriptor (the file watcher's) that also ends a wait.
+extra_wait_fd: posix.FD = -1
+
+_set_wait_fd :: proc(fd: int) {
+	extra_wait_fd = posix.FD(fd)
+}
+
+// _read_input waits up to timeout_ms (-1 = forever) for stdin or a wake-up, and
+// with `watch` also for extra_wait_fd to become readable (the caller drains it).
+// Returns the number of input bytes read (0 on timeout, wake-up, watch or error).
+_read_input :: proc(buf: []byte, timeout_ms: int, watch := false) -> int {
+	fds: [3]posix.pollfd
 	fds[0] = {fd = posix.STDIN_FILENO, events = {.IN}}
 	nfds := posix.nfds_t(1)
+	wake_i := -1
 	if wake_fds[0] != -1 {
-		fds[1] = {fd = wake_fds[0], events = {.IN}}
-		nfds = 2
+		wake_i = int(nfds)
+		fds[nfds] = {fd = wake_fds[0], events = {.IN}}
+		nfds += 1
+	}
+	if watch && extra_wait_fd != -1 {
+		fds[nfds] = {fd = extra_wait_fd, events = {.IN}}
+		nfds += 1
 	}
 	if posix.poll(&fds[0], nfds, c.int(timeout_ms)) <= 0 { return 0 }
 
-	if nfds == 2 && .IN in fds[1].revents {
+	if wake_i >= 0 && .IN in fds[wake_i].revents {
 		drain: [64]byte
 		for posix.read(wake_fds[0], &drain[0], len(drain)) > 0 {}
 	}
